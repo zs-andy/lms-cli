@@ -147,7 +147,8 @@ test('selected school is confirmed with timezone, reused on repeat, and never re
   let approved = '';
   const first = await chooseProfile({ school: 'Example' }, answer('Europe/London'), async message => { approved = message; return true; }, async () => example);
   assert.equal(first.canvas, example.platforms.canvas); assert.equal(first.label, example.name);
-  assert.ok(approved.includes('https://canvas.example.edu')); assert.ok(approved.includes('Europe/London'));
+  const approvedOrigins = [...approved.matchAll(/https:\/\/[a-z0-9.-]+(?::\d+)?/gi)].map(m => new URL(m[0]).origin);
+  assert.ok(approvedOrigins.includes(example.platforms.canvas!)); assert.ok(approved.includes('Europe/London'));
   const repeat = await chooseProfile({ school: 'Example' }, answer('Europe/London'), async () => true, async () => example);
   assert.deepEqual(first, repeat);
   const second = await chooseProfile({ school: 'Other', timezone: 'UTC' }, answer(), async () => true, async () => ({ ...example, name: 'Other', platforms: { blackboard: 'https://learn.other.edu' } }));

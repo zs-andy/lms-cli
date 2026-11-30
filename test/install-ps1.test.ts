@@ -12,13 +12,15 @@ const windows = { skip: process.platform !== 'win32' };
 const RELEASE = 'https://github.com/zs-andy/lms-cli/releases';
 
 test('install.ps1 asks the REST API only when the redirect lookup finds nothing', () => {
+  const urlsIn = (text: string) => [...text.matchAll(/https:\/\/[^\s'"`)]+/g)].map(m => new URL(m[0]));
   assert(definition.includes('function Get-LmsLatestTag') && definition.includes('function Get-LmsTagFromLocation'));
-  assert(definition.includes('AllowAutoRedirect = $false') && definition.includes("'https://github.com/zs-andy/lms-cli/releases/latest'"));
+  assert(definition.includes('AllowAutoRedirect = $false') && urlsIn(definition).some(u => u.href === `${RELEASE}/latest`));
   const lines = script.split('\n');
-  const rest = lines.findIndex(line => line.includes('Invoke-RestMethod') && line.includes('api.github.com'));
+  const hasApiHost = (line: string) => urlsIn(line).some(u => u.hostname === 'api.github.com');
+  const rest = lines.findIndex(line => line.includes('Invoke-RestMethod') && hasApiHost(line));
   assert(rest > 0 && /^\s*if \(!\$Version\) \{\s*$/.test(lines[rest - 1]!), 'the REST lookup sits inside `if (!$Version)`');
   assert(lines.some(line => line.includes('$Version = Get-LmsLatestTag')), 'the redirect lookup runs first');
-  assert.equal(lines.filter(line => line.includes('api.github.com')).length, 1);
+  assert.equal(lines.filter(hasApiHost).length, 1);
 });
 
 /** Runs the lookup functions from install.ps1 in the given PowerShell and returns one output line per script statement. */

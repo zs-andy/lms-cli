@@ -5,10 +5,46 @@ import { authorizationHTML } from '../src/auth/ui.js';
 import { runInNewContext } from 'node:vm';
 import type { Profile } from '../src/config.js';
 
+function tagBody(html: string, tag: string): string {
+  const lower = html.toLowerCase();
+  const start = lower.indexOf(`<${tag}`);
+  assert.notEqual(start, -1, `missing <${tag}>`);
+  const contentStart = html.indexOf('>', start) + 1;
+  const end = lower.indexOf(`</${tag}>`, contentStart);
+  assert.notEqual(end, -1, `missing </${tag}>`);
+  return html.slice(contentStart, end);
+}
+
+function stripElement(html: string, tag: string): string {
+  let out = html;
+  for (;;) {
+    const lower = out.toLowerCase();
+    const start = lower.indexOf(`<${tag}`);
+    if (start === -1) return out;
+    const end = lower.indexOf(`</${tag}>`, start);
+    out = end === -1 ? out.slice(0, start) : out.slice(0, start) + out.slice(end + tag.length + 3);
+  }
+}
+
+function visibleText(html: string): string {
+  const stripped = stripElement(stripElement(html, 'style'), 'script');
+  let out = '';
+  let i = 0;
+  while (i < stripped.length) {
+    const lt = stripped.indexOf('<', i);
+    if (lt === -1) { out += stripped.slice(i); break; }
+    const gt = stripped.indexOf('>', lt + 1);
+    if (gt === -1) { out += stripped.slice(i); break; }
+    out += stripped.slice(i, lt) + ' ';
+    i = gt + 1;
+  }
+  return out;
+}
+
 test('authorization page uses the lms-cli brand, school selection and a fresh CSP nonce', () => {
   const html = authorizationHTML();
-  const css = html.match(/<style>([\s\S]*?)<\/style>/)![1]!;
-  const visible = html.replace(/<style>[\s\S]*?<\/style>|<script[^>]*>[\s\S]*?<\/script>/g, '').replace(/<[^>]+>/g, ' ');
+  const css = tagBody(html, 'style');
+  const visible = visibleText(html);
   assert.deepEqual([...new Set(css.match(/#[\da-f]{3,8}\b/gi))].sort(), ['#000', '#fff']);
   assert.match(visible, /lms-cli/);
   assert.match(visible, /开始登录/);
@@ -49,7 +85,7 @@ async function page(initial: State, failLogin = false) {
   const optionCalls: unknown[] = [];
   const actions: string[] = [];
   const html = authorizationHTML();
-  runInNewContext(html.match(/<script[^>]*>([\s\S]*?)<\/script>/)![1]!, {
+  runInNewContext(tagBody(html, 'script'), {
     document: { body: { toggleAttribute: () => {} }, getElementById: (id: string) => elements[id], createElement: () => new Element() },
     window: { lms: { state: async () => initial, onState: (fn: typeof update) => { update = fn; }, login: async (...args: string[]) => { if (failLogin) throw new Error('offline'); calls.push(args); },
       cancelLogin: async () => { actions.push('cancel'); if(failLogin)throw new Error('offline'); initial = { ...initial, busy: false, message: '已取消本次登录。' }; return initial; },

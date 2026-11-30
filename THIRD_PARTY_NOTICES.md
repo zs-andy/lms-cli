@@ -22,6 +22,8 @@ The Blackboard connector also discovers files embedded in assignment instruction
 
 Blackboard announcement listings expose same-origin attachment references for the text reader. The course file listing reports partial directory and attachment queries.
 
+Both vendored connectors additionally use descriptor-based/atomic local file reads and writes, linear non-regex HTML/XML stripping for plain-text extraction, and safe Markdown table pipe escaping.
+
 ## Other dependencies
 
 The official Model Context Protocol TypeScript SDK supplies client/server transports and schemas. Electron and electron-builder supply the authorization app and installers. `@napi-rs/keyring` / keyring-rs supply system credential storage. Commander supplies CLI parsing, Ajv schema validation, Zod data validation, proper-lockfile local write coordination, tough-cookie cookie jars, unpdf document extraction, and ical-generator standards-based calendar serialization.

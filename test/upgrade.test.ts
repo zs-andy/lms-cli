@@ -110,10 +110,11 @@ test('untrusted download redirects are rejected without contacting their destina
 test('explicit CLI install requests fail when no managed runtime or matching asset is available', async t => {
   const f = await fixture(t);
   const cli = fileURLToPath(new URL('../bin/lms.js', import.meta.url));
+  const mockFetchImport = `data:text/javascript,${encodeURIComponent('globalThis.fetch = async () => new Response(process.env.LMS_TEST_FETCH_PAYLOAD);')}`;
   const run = (payload: unknown, managed: boolean, args = ['update', '--yes']) => spawnSync(process.execPath, [
-    '--import', `data:text/javascript,${encodeURIComponent(`globalThis.fetch = async () => new Response(${JSON.stringify(JSON.stringify(payload))});`)}`,
+    '--import', mockFetchImport,
     cli, ...args,
-  ], { env: { ...process.env, LMS_INSTALL_ROOT: managed ? f.root : '', LMS_UPDATE_CHECK: '0' }, encoding: 'utf8', timeout: 20000 });
+  ], { env: { ...process.env, LMS_TEST_FETCH_PAYLOAD: JSON.stringify(payload), LMS_INSTALL_ROOT: managed ? f.root : '', LMS_UPDATE_CHECK: '0' }, encoding: 'utf8', timeout: 20000 });
   for (const [payload, managed] of [[release, false], [{ ...release, assets: [] }, true]] as const) {
     const result = run(payload, managed);
     assert.equal(result.status, 1, result.stdout + result.stderr);

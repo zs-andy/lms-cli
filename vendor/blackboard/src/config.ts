@@ -1,4 +1,5 @@
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { z } from 'zod';
 import { configPath, stateDir, ensureDir, downloadDir } from './lib/paths.js';
 import { BlackboardError } from './lib/errors.js';
@@ -60,11 +61,18 @@ export function normaliseBaseUrl(input: string): string {
   return url.origin;
 }
 
+function readJsonFileOrEmpty(file: string): Record<string, unknown> {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    throw err;
+  }
+}
+
 export function loadConfigOrNull(): Config | null {
   const file = configPath();
-  const raw = existsSync(file)
-    ? (JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>)
-    : {};
+  const raw = readJsonFileOrEmpty(file);
   const merged = { ...raw, ...envOverrides() };
   if (!merged.baseUrl) return null;
   const parsed = ConfigSchema.safeParse(merged);
@@ -82,11 +90,16 @@ export function loadConfigOrNull(): Config | null {
 
 export function saveConfig(patch: Partial<Config>): Config {
   const file = configPath();
-  const existing = existsSync(file)
-    ? (JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>)
-    : {};
+  const existing = readJsonFileOrEmpty(file);
   const merged = ConfigSchema.parse({ ...existing, ...patch });
   ensureDir(stateDir());
-  writeFileSync(file, `${JSON.stringify(merged, null, 2)}\n`, { mode: 0o600 });
+  const tmp = `${file}.${randomBytes(8).toString('hex')}.tmp`;
+  try {
+    writeFileSync(tmp, `${JSON.stringify(merged, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
+    renameSync(tmp, file);
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    throw err;
+  }
   return merged;
 }

@@ -82,6 +82,9 @@
     "tsx": "4.23.15",
     "typescript": "5.9.2"
   },
+  "overrides": {
+    "minimatch@>=7 <11.0.1": "11.0.1"
+  },
   "build": {
     "appId": "org.lmscli.authorization",
     "productName": "lms-cli",

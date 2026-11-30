@@ -164,6 +164,12 @@ export function plainText(field: BbText | string | undefined | null): string {
   return htmlToText(field.displayText || field.rawText || '');
 }
 
+const FILE_EXT = /^\.(?=[a-z0-9]{1,10}$)[a-z0-9]*[a-z][a-z0-9]*$/i;
+
+function hasFileExt(name: string): boolean {
+  return FILE_EXT.test(extname(name));
+}
+
 /** File names and paths used by the detail, listing and download tools. */
 export function embeddedContentFiles(item: BbContent, origin: string) {
   const body = item.body?.displayText || item.body?.rawText || '';
@@ -172,7 +178,7 @@ export function embeddedContentFiles(item: BbContent, origin: string) {
   return extractEmbeddedFiles(html, origin).map(({ url, label }) => {
     let name = basename(url.split('?')[0]!);
     try { name = decodeURIComponent(name); } catch { /* Keep the original spelling. */ }
-    if (label && !label.includes('/') && (extname(label) || !extname(name))) name = label;
+    if (label && !/[/\\]/.test(label) && (hasFileExt(label) || !hasFileExt(name))) name = label;
     return { url, fileName: safeFileName(name, 'embedded') };
   });
 }

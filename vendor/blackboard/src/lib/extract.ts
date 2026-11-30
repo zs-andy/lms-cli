@@ -292,32 +292,53 @@ function safeChar(code: number): string {
  * same-instance `/bbcswebdav/` paths are returned; anything else could point
  * anywhere and must not be fetched with session cookies attached.
  */
+const HREF_ATTR = /\shref\s*=\s*(?:"([^"]*)"|'([^']*)')/i;
+const SRC_ATTR = /\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)')/i;
+const ENCODED_DOT_DOT = /(?:^|\/)(?:\.|%2e){2}(?:\/|$)/i;
+
 export function extractEmbeddedFiles(html: string, instance?: string): Array<{ url: string; label?: string }> {
   const out: Array<{ url: string; label?: string }> = [];
-  const seen = new Set<string>();
+  const byUrl = new Map<string, { url: string; label?: string }>();
   const origin = new URL(instance ?? 'https://example.invalid').origin;
   const tags = /<(a|iframe|img|source|embed)\b([^>]*)>/gi;
+  const closingAnchor = /<\/a\s*>/gi;
   for (const tag of html.matchAll(tags)) {
-    const attr = tag[1]!.toLowerCase() === 'a' ? 'href' : 'src';
-    const value = new RegExp(`\\s${attr}\\s*=\\s*(["'])(.*?)\\1`, 'is').exec(tag[2]!)?.[2];
+    const isAnchor = tag[1]!.toLowerCase() === 'a';
+    const match = (isAnchor ? HREF_ATTR : SRC_ATTR).exec(tag[2]!);
+    const value = match?.[1] ?? match?.[2];
     if (!value) continue;
     const raw = decodeEntities(value).trim();
     if (!instance && !/^\/?bbcswebdav\//i.test(raw)) continue;
     const parsed = URL.parse(raw, origin);
-    if (!parsed || parsed.origin !== origin || parsed.username || parsed.password ||
-        !parsed.pathname.startsWith('/bbcswebdav/')) continue;
+    if (
+      !parsed ||
+      parsed.origin !== origin ||
+      parsed.username ||
+      parsed.password ||
+      !/^\/bbcswebdav\//i.test(parsed.pathname) ||
+      ENCODED_DOT_DOT.test(parsed.pathname)
+    ) {
+      continue;
+    }
     const url = parsed.pathname + parsed.search;
-    if (seen.has(url)) continue;
-    seen.add(url);
     let label: string | undefined;
-    if (attr === 'href') {
-      const end = html.indexOf('</a>', tag.index + tag[0].length);
-      if (end !== -1) {
-        const inner = html.slice(tag.index + tag[0].length, end);
+    if (isAnchor) {
+      const start = tag.index + tag[0].length;
+      closingAnchor.lastIndex = start;
+      const endMatch = closingAnchor.exec(html);
+      if (endMatch) {
+        const inner = html.slice(start, endMatch.index);
         if (!/<a\b/i.test(inner)) label = htmlToText(inner).trim() || undefined;
       }
     }
-    out.push({ url, label });
+    const existing = byUrl.get(url);
+    if (existing) {
+      if (!existing.label && label) existing.label = label;
+      continue;
+    }
+    const entry = { url, label };
+    byUrl.set(url, entry);
+    out.push(entry);
   }
   return out;
 }

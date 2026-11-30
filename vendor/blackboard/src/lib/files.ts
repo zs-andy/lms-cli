@@ -142,10 +142,10 @@ export async function downloadToDisk(
 
   // If the exact file is already there, don't write a duplicate.
   const direct = join(opts.dir, fileName);
+  const existing = opts.reuseExisting !== false && existsSync(direct) ? statSync(direct) : undefined;
   if (
-    opts.reuseExisting !== false &&
-    existsSync(direct) &&
-    statSync(direct).size === data.byteLength &&
+    existing?.isFile() &&
+    existing.size === data.byteLength &&
     createHash('sha256').update(readFileSync(direct)).digest('hex') === sha256
   ) {
     return {

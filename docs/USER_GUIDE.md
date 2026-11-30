@@ -144,6 +144,10 @@ lms auth logout --platform blackboard --yes
 
 `canvas_read_file` and `bb_read_file` extract text. To save a complete PDF, Office document, ZIP, or other original file locally, use `lms_download_file` (MCP) or `lms download` (CLI). Neither operation changes Canvas or Blackboard.
 
+For Blackboard announcement attachments, use the `courseId`, `announcementId` and `fileName` shown by `bb_announcements` with `bb_read_file`. For outline items, keep using `contentId`. PDF page selection works with either source.
+
+`bb_list_files` scans the course outline. Set `deep: true` to query each visited item's attachment list and `announcementLimit` (1–100) to include recent announcements. The **Incomplete coverage** table identifies affected paths and IDs, including failed requests, unfinished pages and traversal limits. A successful listing reports file references; individual downloads can still fail.
+
 ```sh
 # Canvas
 lms --profile <profile-id> download <file-id> --directory /absolute/destination

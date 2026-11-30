@@ -20,6 +20,20 @@ export interface ListOptions {
   /** Max rows to return across all pages. Defaults to config.pageSize. */
   limit?: number;
   offset?: number;
+  /** Preserve rows from completed pages and report which list is incomplete. */
+  onIncomplete?: (reason: string) => void;
+}
+
+function listingFailure(err: unknown): string {
+  if (!(err instanceof BlackboardError)) return 'Request failed';
+  if (err.code === 'SESSION_EXPIRED' || err.code === 'NOT_AUTHENTICATED') throw err;
+  return err.status ? `${err.code} (HTTP ${err.status})` : err.code;
+}
+
+export interface ContentScanGap {
+  path: string;
+  id: string;
+  reason: string;
 }
 
 /** One read in a `utilities/batch` fan-out. */
@@ -79,13 +93,25 @@ export class BlackboardClient {
     };
 
     for (let guard = 0; next && out.length < limit && guard < 50; guard += 1) {
-      const page: Paged<T> = await this.http.json<Paged<T>>({ path: next, query });
+      let page: Paged<T>;
+      try {
+        page = await this.http.json<Paged<T>>({ path: next, query });
+      } catch (err) {
+        if (!opts.onIncomplete) throw err;
+        opts.onIncomplete(listingFailure(err));
+        return out;
+      }
+      if (opts.onIncomplete && !Array.isArray(page?.results)) {
+        opts.onIncomplete('Unexpected list response');
+        return out;
+      }
       const rows = page?.results ?? [];
       out.push(...rows);
       next = page?.paging?.nextPage || undefined;
       query = undefined; // nextPage already carries its own query string.
       if (rows.length === 0) break;
     }
+    if (next || out.length > limit) opts.onIncomplete?.(`Stopped paging after ${Math.min(out.length, limit)} item(s)`);
     return out.slice(0, limit);
   }
 
@@ -339,6 +365,7 @@ export class BlackboardClient {
   /** Top-level items of a course outline. */
   async listTopLevelContents(courseId: string, opts: ListOptions = {}): Promise<BbContent[]> {
     const rows = await this.paginate<BbContent>(expand('contentsRoot', { courseId }), {
+      onIncomplete: opts.onIncomplete,
       limit: opts.limit ?? 200,
       offset: opts.offset,
       query: {
@@ -358,11 +385,13 @@ export class BlackboardClient {
   async listInteractiveContents(courseId: string, opts: ListOptions = {}): Promise<BbContent[]> {
     try {
       const rows = await this.paginate<BbContent>(expand('contentsInteractive', { courseId }), {
+        onIncomplete: opts.onIncomplete,
         limit: opts.limit ?? 100,
         query: { '@view': 'Summary' },
       });
       return rows.map((c) => ({ ...c, _courseId: courseId, _depth: 0 }));
     } catch (err) {
+      if (opts.onIncomplete) opts.onIncomplete(listingFailure(err));
       log.debug(`No INTERACTIVE content for ${courseId}`, String(err));
       return [];
     }
@@ -379,6 +408,7 @@ export class BlackboardClient {
     const rows = await this.paginate<BbContent>(
       expand('contentChildren', { courseId, contentId }),
       {
+        onIncomplete: opts.onIncomplete,
         limit: opts.limit ?? 200,
         offset: opts.offset,
         query: { '@view': 'Summary', expand: 'gradebookCategory' },
@@ -396,55 +426,74 @@ export class BlackboardClient {
    */
   async walkContents(
     courseId: string,
-    opts: { maxDepth?: number; maxNodes?: number; rootId?: string; includeInteractive?: boolean } = {},
+    opts: {
+      maxDepth?: number;
+      maxNodes?: number;
+      rootId?: string;
+      includeInteractive?: boolean;
+      onGap?: (gap: ContentScanGap) => void;
+    } = {},
   ): Promise<BbContent[]> {
     const maxDepth = opts.maxDepth ?? 6;
     const maxNodes = opts.maxNodes ?? 600;
     const out: BbContent[] = [];
     const seen = new Set<string>();
 
-    const visit = async (nodes: BbContent[], depth: number, prefix: string): Promise<void> => {
+    const { onGap } = opts;
+    const report = (path: string, id: string) => onGap
+      ? (reason: string) => onGap({ path, id, reason }) : undefined;
+    const visit = async (nodes: BbContent[], depth: number, prefix: string, parentId: string): Promise<void> => {
       for (const node of nodes) {
-        if (out.length >= maxNodes) return;
         if (seen.has(node.id)) continue; // Course links can create cycles.
+        if (out.length >= maxNodes) {
+          report(prefix || 'Course outline', parentId)?.(`Node limit ${maxNodes}; first unvisited: ${node.title ?? node.id} (${node.id})`);
+          return;
+        }
         seen.add(node.id);
 
         const label = node.title ?? node.id;
         const path = prefix ? `${prefix} / ${label}` : label;
         out.push({ ...node, _courseId: courseId, _path: path, _depth: depth });
 
-        if (isContainer(node) && depth < maxDepth) {
-          try {
-            const children = await this.listChildren(courseId, node.id, { limit: 200 });
-            await visit(children, depth + 1, path);
-          } catch (err) {
-            // A single unreadable folder must not abort the whole walk.
-            log.debug(`Skipping children of ${node.id}`, String(err));
+        if (isContainer(node)) {
+          if (depth >= maxDepth || out.length >= maxNodes) {
+            report(path, node.id)?.(depth >= maxDepth ? `Depth limit ${maxDepth}` : `Node limit ${maxNodes}`);
+            continue;
           }
+          let children: BbContent[];
+          try {
+            children = await this.listChildren(courseId, node.id, { limit: 200, onIncomplete: report(path, node.id) });
+          } catch (err) {
+            report(path, node.id)?.(listingFailure(err));
+            log.debug(`Skipping children of ${node.id}`, String(err));
+            continue;
+          }
+          await visit(children, depth + 1, path, node.id);
         }
       }
     };
 
     if (opts.rootId) {
-      await visit(await this.listChildren(courseId, opts.rootId, { limit: 200 }), 0, '');
+      await visit(await this.listChildren(courseId, opts.rootId, { limit: 200, onIncomplete: report('Folder', opts.rootId) }), 0, '', opts.rootId);
       return out;
     }
 
-    await visit(await this.listTopLevelContents(courseId, { limit: 200 }), 0, '');
+    await visit(await this.listTopLevelContents(courseId, { limit: 200, onIncomplete: report('Course outline', courseId) }), 0, '', courseId);
 
     // Discussions and journals hang off a separate root; include them unless
     // the caller explicitly narrowed to a subtree.
     if (opts.includeInteractive !== false) {
-      const interactive = await this.listInteractiveContents(courseId, { limit: 100 });
-      if (interactive.length > 0) await visit(interactive, 0, 'Discussions & activities');
+      const path = 'Discussions & activities';
+      const interactive = await this.listInteractiveContents(courseId, { limit: 100, onIncomplete: report(path, courseId) });
+      if (interactive.length > 0) await visit(interactive, 0, path, courseId);
     }
     return out;
   }
 
-  async listAttachments(courseId: string, contentId: string): Promise<BbAttachment[]> {
+  async listAttachments(courseId: string, contentId: string, opts: ListOptions = {}): Promise<BbAttachment[]> {
     return this.paginate<BbAttachment>(
       expand('contentAttachments', { courseId, contentId }),
-      { limit: 100 },
+      { limit: 100, ...opts },
     );
   }
 
@@ -935,10 +984,18 @@ export class BlackboardClient {
 
   // ── announcements ───────────────────────────────────────────────────────
 
+  async getAnnouncement(courseId: string, announcementId: string): Promise<BbAnnouncement> {
+    if (![courseId, announcementId].every(id => /^[\w-]+$/.test(id))) {
+      throw new BlackboardError('BAD_INPUT', 'Expected a course ID and an announcement ID.');
+    }
+    return this.http.json({ path: expand('courseAnnouncement', { courseId, announcementId }) });
+  }
+
   async listCourseAnnouncements(courseId: string, opts: ListOptions = {}): Promise<BbAnnouncement[]> {
     const rows = await this.paginate<BbAnnouncement>(
       expand('courseAnnouncements', { courseId }),
       {
+        onIncomplete: opts.onIncomplete,
         limit: opts.limit ?? 25,
         offset: opts.offset,
         query: { sort: 'startDateRestriction(desc)' },

@@ -1,7 +1,7 @@
 import { basename, extname } from 'node:path';
 import { extractEmbeddedFiles, htmlToText } from './extract.js';
 import { safeFileName } from './files.js';
-import type { BbContent, BbText } from '../client/types.js';
+import type { BbAnnouncement, BbContent, BbText } from '../client/types.js';
 
 /**
  * Normalises an assignment or test brief out of a content item.
@@ -175,6 +175,14 @@ export function embeddedContentFiles(item: BbContent, origin: string) {
   const body = item.body?.displayText || item.body?.rawText || '';
   const instructions = assignmentBriefOf(item)?.instructionsHtml;
   const html = instructions && instructions !== body ? body + '\n' + instructions : body;
+  return embeddedFilesInHtml(html, origin);
+}
+
+export function announcementFiles(announcement: BbAnnouncement, origin: string) {
+  return embeddedFilesInHtml(announcement.body?.displayText || announcement.body?.rawText || '', origin);
+}
+
+function embeddedFilesInHtml(html: string, origin: string) {
   return extractEmbeddedFiles(html, origin).map(({ url, label }) => {
     let name = basename(url.split('?')[0]!);
     try { name = decodeURIComponent(name); } catch { /* Keep the original spelling. */ }

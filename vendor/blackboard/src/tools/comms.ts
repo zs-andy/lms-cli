@@ -3,6 +3,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { getClient, guard, text, table, when, clip, section, relativeDue } from './helpers.js';
 import { courseLabel, type BbAnnouncement, type Paged } from '../client/index.js';
 import { htmlToText } from '../lib/extract.js';
+import { announcementFiles } from '../lib/brief.js';
 
 export function registerCommsTools(server: McpServer): void {
   server.registerTool(
@@ -42,7 +43,11 @@ export function registerCommsTools(server: McpServer): void {
             ]
               .filter(Boolean)
               .join(' · ');
-            return `### ${a.title ?? '(untitled)'}\n${meta}\n\n${full ? body : clip(body, 400)}`;
+            const files = announcementFiles(a, client.config.baseUrl);
+            const courseId = (a as BbAnnouncement & { _sourceCourseId?: string })._sourceCourseId ?? args.courseId;
+            const attachments = files.length ? '\n\nAttachments (bb_read_file)\n' +
+              table(files.map(({ fileName }) => ({ courseId, announcementId: a.id, fileName }))) : '';
+            return `### ${a.title ?? '(untitled)'}\n${meta}\n\n${full ? body : clip(body, 400)}${attachments}`;
           })
           .join('\n\n---\n\n');
 

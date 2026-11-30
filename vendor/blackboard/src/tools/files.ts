@@ -7,7 +7,7 @@ import {
 import { BlackboardError } from '../lib/errors.js';
 import { downloadToDisk, rawFileUrl, courseSubdir, fmtBytes, safeFileName } from '../lib/files.js';
 import { extractText } from '../lib/extract.js';
-import { embeddedContentFiles } from '../lib/brief.js';
+import { announcementFiles, embeddedContentFiles } from '../lib/brief.js';
 import { handlerLabel } from './content.js';
 import {
   recogniseExternalDocument, fetchExternalDocument, linkTargetOf, externalFileName,
@@ -136,7 +136,7 @@ export function registerFileTools(server: McpServer): void {
     {
       title: 'List downloadable files in a course',
       description:
-        'Walks a course and lists every readable document: attached files, attachments, files embedded in page bodies, and content items that link to Google Slides, Docs or Sheets. Returns name, type, size and the contentId needed to fetch each one.',
+        'Lists files from the course outline and reports incomplete folders and attachment queries. Set announcementLimit to include files from recent announcements. Use contentId or announcementId with bb_read_file.',
       inputSchema: {
         courseId: z.string().describe('Course id, e.g. "_12345_1".'),
         extension: z
@@ -144,18 +144,21 @@ export function registerFileTools(server: McpServer): void {
           .optional()
           .describe('Filter by extension, e.g. "pdf" or ".pptx".'),
         maxNodes: z.number().int().min(1).max(2000).optional().describe('Tree walk cap. Default 600.'),
+        announcementLimit: z.number().int().min(1).max(100).optional().describe('Include attachments from up to this many recent announcements. Omit to scan the outline only.'),
         deep: z
           .boolean()
           .optional()
-          .describe('Also probe every item for attachments and embedded files. Slower but complete. Default false.'),
+          .describe('Also query the attachments sub-resource on each visited item. Default false.'),
       },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     guard('bb_list_files', async (args) => {
       const client = await getClient();
+      const gaps: Array<{ scope: string; path: string; id: string; reason: string }> = [];
       const [name, nodes] = await Promise.all([
         client.courseName(args.courseId),
-        client.walkContents(args.courseId, { maxNodes: args.maxNodes ?? 600 }),
+        client.walkContents(args.courseId, { maxNodes: args.maxNodes ?? 600,
+          onGap: gap => gaps.push({ scope: 'Directory', ...gap }) }),
       ]);
 
       const rows: Array<Record<string, string | number | undefined>> = [];
@@ -165,7 +168,7 @@ export function registerFileTools(server: McpServer): void {
         if (wantExt && !fileName.toLowerCase().endsWith(`.${wantExt}`)) return;
         rows.push({
           contentId: node.id,
-          fileName: clip(fileName, 55),
+          fileName,
           size: size ? fmtBytes(size) : undefined,
           type: mime,
           source,
@@ -198,25 +201,38 @@ export function registerFileTools(server: McpServer): void {
         }
 
         // The attachments probe is one request per item, so it is opt-in.
-        if (args.deep && !detail) {
-          try {
-            for (const att of await client.listAttachments(args.courseId, node.id)) {
-              push(node, att.fileName ?? att.id, att.size, att.mimeType, 'attachment');
-            }
-          } catch {
-            /* no attachments sub-resource on this item */
+        if (args.deep) {
+          const attachments = await client.listAttachments(args.courseId, node.id, {
+            onIncomplete: reason => gaps.push({ scope: 'Attachments', path: node._path ?? node.title ?? node.id, id: node.id, reason }),
+          });
+          for (const att of attachments) {
+            push(node, att.fileName ?? att.id, att.size, att.mimeType, 'attachment');
           }
         }
       }
 
+      const announcementRows: Array<{ announcementId: string; title: string; fileName: string }> = [];
+      if (args.announcementLimit) {
+        const announcements = await client.listCourseAnnouncements(args.courseId, { limit: args.announcementLimit,
+          onIncomplete: reason => gaps.push({ scope: 'Announcements', path: 'Course announcements', id: args.courseId, reason }) });
+        for (const a of announcements) {
+          for (const file of announcementFiles(a, client.config.baseUrl)) {
+            if (!wantExt || file.fileName.toLowerCase().endsWith(`.${wantExt}`)) {
+              announcementRows.push({ announcementId: a.id, title: a.title ?? a.id, fileName: file.fileName });
+            }
+          }
+        }
+      }
       return text(
         [
           `# Files in ${name}`,
           '',
-          `${rows.length} file(s) across ${nodes.length} content item(s).`,
-          args.deep ? '' : '_Attachments were not probed; pass deep=true for an exhaustive list._',
+          `${rows.length} outline file(s) across ${nodes.length} visited item(s).`,
+          args.deep ? '' : '_Attachment sub-resources were not queried (deep=false)._',
           '',
           table(rows),
+          args.announcementLimit ? section('Announcement files', table(announcementRows)) : '_Announcements were not scanned._',
+          gaps.length ? section('Incomplete coverage', table(gaps)) : '',
         ].join('\n'),
       );
     }),
@@ -227,10 +243,11 @@ export function registerFileTools(server: McpServer): void {
     {
       title: 'Read a course file as text',
       description:
-        'Downloads a file attached to a content item and extracts its text. Also resolves content items that merely LINK to a Google Slides/Docs/Sheets document (common for lecture decks) by fetching the provider export, so reading works the same either way. PDFs are returned a page-window at a time (use fromPage to continue), so a long document will not flood the context. Handles PDF, HTML, and plain-text/code/CSV; Office formats download but cannot be extracted. This is the tool to use to actually read lecture notes or a handout.',
+        'Reads a Blackboard file from a content item or course announcement. For announcements, use announcementId and fileName from bb_announcements or bb_list_files. Supports PDF page windows (fromPage), HTML, plain text, code and CSV. Office files download without text extraction. Content items linking to shared Google Slides/Docs/Sheets also support provider exports.',
       inputSchema: {
         courseId: z.string().describe('Course id, e.g. "_12345_1".'),
-        contentId: z.string().describe('Content item id holding the file.'),
+        contentId: z.string().min(1).optional().describe('Content item holding the file. Supply exactly one of contentId and announcementId.'),
+        announcementId: z.string().min(1).optional().describe('Announcement ID from bb_announcements. Use fileName to select an attachment.'),
         fileName: z
           .string()
           .optional()
@@ -258,8 +275,21 @@ export function registerFileTools(server: McpServer): void {
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     guard('bb_read_file', async (args) => {
+      if ((args.contentId === undefined) === (args.announcementId === undefined)) {
+        throw new BlackboardError('BAD_INPUT', 'Supply exactly one of contentId and announcementId.');
+      }
       const client = await getClient();
-      const { item, targets } = await resolveFileTargets(client, args.courseId, args.contentId);
+      let item: BbContent;
+      let targets: FileTarget[];
+      if (args.announcementId !== undefined) {
+        const announcement = await client.getAnnouncement(args.courseId, args.announcementId);
+        item = { id: announcement.id, title: announcement.title, contentHandler: 'announcement' };
+        targets = announcementFiles(announcement, client.config.baseUrl).map(({ url, fileName }) => ({
+          url: rawFileUrl({ permanentUrl: url }), fileName, source: 'embedded',
+        }));
+      } else {
+        ({ item, targets } = await resolveFileTargets(client, args.courseId, args.contentId!));
+      }
       const label = await client.courseName(args.courseId);
 
       // Many courses publish material as a Google Slides/Docs *link* rather
@@ -327,7 +357,7 @@ export function registerFileTools(server: McpServer): void {
 
       const meta = table([
         { field: 'file', value: dl.fileName },
-        { field: 'from', value: `${item.title ?? args.contentId} (${handlerLabel(item.contentHandler)})` },
+        { field: 'from', value: `${item.title ?? item.id} (${handlerLabel(item.contentHandler)})` },
         { field: 'size', value: fmtBytes(dl.bytes) },
         { field: 'type', value: dl.mimeType },
         { field: 'saved to', value: dl.path },

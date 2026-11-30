@@ -6,7 +6,7 @@
  * reader over Node's built-in zlib covers all three without a dependency.
  */
 import { inflateRawSync } from "node:zlib";
-import { htmlToText } from "./html.js";
+import { htmlToText, stripMarkupTags } from "./html.js";
 
 const LOCAL_HEADER_SIG = 0x04034b50;
 const CENTRAL_HEADER_SIG = 0x02014b50;
@@ -75,7 +75,7 @@ function xmlToText(xml: string, blockTags: string[]): string {
   let s = xml;
   for (const tag of blockTags) s = s.split(`</${tag}>`).join("\n");
   s = s.replace(/<w:tab\/>/g, "\t").replace(/<w:br\/>/g, "\n");
-  s = s.replace(/<[^>]+>/g, "");
+  s = stripMarkupTags(s);
 
   s = s
     .replace(/&lt;/g, "<")

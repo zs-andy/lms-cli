@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readFileSync } from 'node:fs';
 import { Session, DEFAULT_USER_AGENT } from './session.js';
 import { saveConfig, normaliseBaseUrl } from '../config.js';
 import {
@@ -73,17 +73,24 @@ export async function importHar(
   file: string,
   opts: { url?: string; captureSession?: boolean } = {},
 ): Promise<HarImportResult> {
-  const size = statSync(file).size;
-  log.info(`Reading HAR (${fmtBytes(size)})`);
-  if (size > 400 * 1024 * 1024) {
-    throw new BlackboardError('BAD_INPUT', `HAR is ${fmtBytes(size)}, too large to parse safely.`, {
-      hint: 'Re-record a shorter session, or filter the HAR to your Blackboard host first.',
-    });
+  const fd = openSync(file, 'r');
+  let raw: string;
+  try {
+    const size = fstatSync(fd).size;
+    log.info(`Reading HAR (${fmtBytes(size)})`);
+    if (size > 400 * 1024 * 1024) {
+      throw new BlackboardError('BAD_INPUT', `HAR is ${fmtBytes(size)}, too large to parse safely.`, {
+        hint: 'Re-record a shorter session, or filter the HAR to your Blackboard host first.',
+      });
+    }
+    raw = readFileSync(fd, 'utf8');
+  } finally {
+    closeSync(fd);
   }
 
   let har: Har;
   try {
-    har = JSON.parse(readFileSync(file, 'utf8')) as Har;
+    har = JSON.parse(raw) as Har;
   } catch (cause) {
     throw new BlackboardError('BAD_INPUT', `Could not parse ${file} as HAR JSON.`, { cause });
   }

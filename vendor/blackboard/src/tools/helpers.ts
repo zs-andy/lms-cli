@@ -90,7 +90,7 @@ export function table(rows: Array<Record<string, string | number | undefined>>):
   if (keys.length === 0) return '_No results._';
 
   const cell = (v: string | number | undefined): string =>
-    v === undefined || v === null ? '' : String(v).replace(/\|/g, '\\|').replace(/\n/g, ' ');
+    v === undefined || v === null ? '' : String(v).replace(/\|/g, '&#124;').replace(/\r?\n/g, ' ');
 
   const lines = [
     `| ${keys.join(' | ')} |`,

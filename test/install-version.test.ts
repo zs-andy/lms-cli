@@ -11,11 +11,12 @@ const tag = (headers: string) => spawnSync('/bin/sh', ['-c', `${definition}\nlms
 const RELEASE = 'https://github.com/zs-andy/lms-cli/releases';
 
 test('install.sh reads the latest stable tag from the github.com redirect, not the REST API', posix, () => {
+  const urlsIn = (text: string) => [...text.matchAll(/https:\/\/[^\s'"`)]+/g)].map(m => new URL(m[0]));
   assert(definition, 'lms_latest_tag must be defined in install.sh');
   const resolution = script.split('\n').filter(line => line.includes('releases/latest') && !line.trimStart().startsWith('#'));
   assert.equal(resolution.length, 2, 'one web lookup and one REST fallback');
-  assert(resolution[0]!.includes('https://github.com/zs-andy/lms-cli/releases/latest') && resolution[0]!.includes('lms_latest_tag'));
-  assert(resolution[1]!.includes('[ -n "$lms_version" ] ||') && resolution[1]!.includes('api.github.com'), 'the REST API is only a fallback');
+  assert(urlsIn(resolution[0]!).some(u => u.href === `${RELEASE}/latest`) && resolution[0]!.includes('lms_latest_tag'));
+  assert(resolution[1]!.includes('[ -n "$lms_version" ] ||') && urlsIn(resolution[1]!).some(u => u.hostname === 'api.github.com'), 'the REST API is only a fallback');
 });
 
 test('lms_latest_tag accepts the redirect headers GitHub sends over HTTP/1.1 and HTTP/2', posix, () => {

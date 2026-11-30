@@ -206,26 +206,91 @@ function windowText(
   };
 }
 
+/** Removes HTML comment blocks without regex backtracking or single-pass leftovers. */
+function stripHtmlComments(input: string): string {
+  let out = input;
+  for (;;) {
+    const start = out.indexOf('<!--');
+    if (start === -1) return out;
+    const end = out.indexOf('-->', start + 4);
+    out = end === -1 ? out.slice(0, start) : out.slice(0, start) + out.slice(end + 3);
+  }
+}
+
+/** Removes non-prose element blocks (e.g. script, style) case-insensitively. */
+function stripElementBlock(input: string, tagName: string): string {
+  const open = `<${tagName}`;
+  const close = `</${tagName}`;
+  let out = input;
+  for (;;) {
+    const lower = out.toLowerCase();
+    let start = lower.indexOf(open);
+    while (start !== -1) {
+      const next = lower[start + open.length];
+      if (!next || /[\s/>]/.test(next)) break;
+      start = lower.indexOf(open, start + open.length);
+    }
+    if (start === -1) return out;
+    const openEnd = out.indexOf('>', start + open.length);
+    if (openEnd === -1) return out.slice(0, start);
+    let closeStart = lower.indexOf(close, openEnd + 1);
+    while (closeStart !== -1) {
+      const next = lower[closeStart + close.length];
+      if (!next || /[\s>]/.test(next)) break;
+      closeStart = lower.indexOf(close, closeStart + close.length);
+    }
+    if (closeStart === -1) return out.slice(0, start);
+    const closeEnd = out.indexOf('>', closeStart + close.length);
+    out = closeEnd === -1 ? out.slice(0, start) : out.slice(0, start) + out.slice(closeEnd + 1);
+  }
+}
+
+/** Strips HTML tags in linear time without incomplete regex tag filters. */
+function stripMarkupTags(input: string): string {
+  let out = '';
+  let i = 0;
+  while (i < input.length) {
+    const lt = input.indexOf('<', i);
+    if (lt === -1) {
+      out += input.slice(i);
+      break;
+    }
+    const gt = input.indexOf('>', lt + 1);
+    if (gt === -1) {
+      out += input.slice(i);
+      break;
+    }
+    if (gt === lt + 1) {
+      out += input.slice(i, gt + 1);
+      i = gt + 1;
+      continue;
+    }
+    out += input.slice(i, lt);
+    i = gt + 1;
+  }
+  return out;
+}
+
 /**
  * Converts Blackboard's `displayText` HTML into readable plain text.
  *
- * Deliberately regex-based rather than a DOM parser: the input is small
- * announcement/description fragments, and pulling in a parser for this would
- * add weight without improving the result. Structure that carries meaning
- * (paragraphs, list items, links, headings) is preserved as text.
+ * Structure that carries meaning (paragraphs, list items, links, headings)
+ * is preserved as text while non-prose blocks and tags are stripped linearly.
  */
 export function htmlToText(html: string): string {
   let out = html;
 
   // Drop content that never renders as prose.
-  out = out.replace(/<(script|style|noscript|template)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
-  out = out.replace(/<!--[\s\S]*?-->/g, '');
+  for (const tag of ['script', 'style', 'noscript', 'template']) {
+    out = stripElementBlock(out, tag);
+  }
+  out = stripHtmlComments(out);
 
   // Keep link targets, which often are the actual point of a Blackboard item.
   out = out.replace(
     /<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi,
     (_m, href: string, label: string) => {
-      const text = label.replace(/<[^>]+>/g, '').trim();
+      const text = stripMarkupTags(label).trim();
       if (!text) return ` ${href} `;
       if (text === href) return ` ${href} `;
       return ` ${text} (${href}) `;
@@ -246,7 +311,7 @@ export function htmlToText(html: string): string {
   out = out.replace(/<h([1-6])\b[^>]*>/gi, '\n\n');
 
   // Everything else goes.
-  out = out.replace(/<[^>]+>/g, '');
+  out = stripMarkupTags(out);
 
   out = decodeEntities(out);
 

@@ -76,7 +76,7 @@
   },
   "devDependencies": {
     "@electron/osx-sign": "2.7.2",
-    "@types/node": "24.5.2",
+    "@types/node": "26.6.11",
     "@types/proper-lockfile": "4.1.4",
     "electron-builder": "26.18.0",
     "tsx": "4.23.15",

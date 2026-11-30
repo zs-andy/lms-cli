@@ -1,4 +1,6 @@
-import { htmlToText } from './extract.js';
+import { basename, extname } from 'node:path';
+import { extractEmbeddedFiles, htmlToText } from './extract.js';
+import { safeFileName } from './files.js';
 import type { BbContent, BbText } from '../client/types.js';
 
 /**
@@ -160,4 +162,17 @@ export function plainText(field: BbText | string | undefined | null): string {
   if (!field) return '';
   if (typeof field === 'string') return htmlToText(field);
   return htmlToText(field.displayText || field.rawText || '');
+}
+
+/** File names and paths used by the detail, listing and download tools. */
+export function embeddedContentFiles(item: BbContent, origin: string) {
+  const body = item.body?.displayText || item.body?.rawText || '';
+  const instructions = assignmentBriefOf(item)?.instructionsHtml;
+  const html = instructions && instructions !== body ? body + '\n' + instructions : body;
+  return extractEmbeddedFiles(html, origin).map(({ url, label }) => {
+    let name = basename(url.split('?')[0]!);
+    try { name = decodeURIComponent(name); } catch { /* Keep the original spelling. */ }
+    if (label && !label.includes('/') && (extname(label) || !extname(name))) name = label;
+    return { url, fileName: safeFileName(name, 'embedded') };
+  });
 }

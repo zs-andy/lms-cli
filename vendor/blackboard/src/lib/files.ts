@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { writeFileSync, existsSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname, basename } from 'node:path';
 import { ensureDir } from './paths.js';
 import { BlackboardError } from './errors.js';
@@ -145,7 +145,8 @@ export async function downloadToDisk(
   if (
     opts.reuseExisting !== false &&
     existsSync(direct) &&
-    statSync(direct).size === data.byteLength
+    statSync(direct).size === data.byteLength &&
+    createHash('sha256').update(readFileSync(direct)).digest('hex') === sha256
   ) {
     return {
       path: direct,

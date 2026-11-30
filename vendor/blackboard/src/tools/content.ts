@@ -2,10 +2,10 @@ import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { getClient, guard, text, table, when, clip, section, relativeDue } from './helpers.js';
 import { courseLabel, fileDetailOf, isContainer, type BbContent } from '../client/index.js';
-import { htmlToText, extractEmbeddedFiles } from '../lib/extract.js';
+import { htmlToText } from '../lib/extract.js';
 import { fmtBytes } from '../lib/files.js';
 import { recogniseExternalDocument, linkTargetOf } from '../lib/external.js';
-import { assignmentBriefOf } from '../lib/brief.js';
+import { assignmentBriefOf, embeddedContentFiles } from '../lib/brief.js';
 
 /** Short, scannable label for a content item's type. */
 export function handlerLabel(handler: string | undefined): string {
@@ -233,9 +233,10 @@ export function registerContentTools(server: McpServer): void {
         }
       }
 
-      const embedded = bodyHtml ? extractEmbeddedFiles(bodyHtml) : [];
+      const embedded = embeddedContentFiles(item, client.config.baseUrl);
       const embeddedInfo = embedded.length
-        ? table(embedded.map((e) => ({ embeddedPath: e.url })))
+        ? table(embedded.map((e) => ({ fileName: e.fileName, embeddedPath: e.url }))) +
+          '\nUse bb_read_file with this courseId, contentId and fileName.'
         : '';
 
       let children = '';
@@ -258,7 +259,7 @@ export function registerContentTools(server: McpServer): void {
           section('Link target', linkInfo),
           section('Assignment brief', briefBody),
           section('Gradebook', gradeInfo),
-          section('Files embedded in body', embeddedInfo),
+          section('Files in the body or assignment instructions', embeddedInfo),
           section('Children', children),
         ].join('\n'),
       );

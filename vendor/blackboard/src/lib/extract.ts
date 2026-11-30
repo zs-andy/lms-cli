@@ -292,20 +292,32 @@ function safeChar(code: number): string {
  * same-instance `/bbcswebdav/` paths are returned; anything else could point
  * anywhere and must not be fetched with session cookies attached.
  */
-export function extractEmbeddedFiles(html: string): Array<{ url: string; label?: string }> {
+export function extractEmbeddedFiles(html: string, instance?: string): Array<{ url: string; label?: string }> {
   const out: Array<{ url: string; label?: string }> = [];
   const seen = new Set<string>();
-  const pattern = /(?:href|src)\s*=\s*["']([^"']*\/bbcswebdav\/[^"']+)["']/gi;
-  let m: RegExpExecArray | null;
-  while ((m = pattern.exec(html)) !== null) {
-    const raw = m[1];
-    if (!raw) continue;
-    // Reject absolute URLs: only instance-relative paths are trustworthy here.
-    if (/^https?:\/\//i.test(raw)) continue;
-    const url = raw.startsWith('/') ? raw : `/${raw}`;
+  const origin = new URL(instance ?? 'https://example.invalid').origin;
+  const tags = /<(a|iframe|img|source|embed)\b([^>]*)>/gi;
+  for (const tag of html.matchAll(tags)) {
+    const attr = tag[1]!.toLowerCase() === 'a' ? 'href' : 'src';
+    const value = new RegExp(`\\s${attr}\\s*=\\s*(["'])(.*?)\\1`, 'is').exec(tag[2]!)?.[2];
+    if (!value) continue;
+    const raw = decodeEntities(value).trim();
+    if (!instance && !/^\/?bbcswebdav\//i.test(raw)) continue;
+    const parsed = URL.parse(raw, origin);
+    if (!parsed || parsed.origin !== origin || parsed.username || parsed.password ||
+        !parsed.pathname.startsWith('/bbcswebdav/')) continue;
+    const url = parsed.pathname + parsed.search;
     if (seen.has(url)) continue;
     seen.add(url);
-    out.push({ url });
+    let label: string | undefined;
+    if (attr === 'href') {
+      const end = html.indexOf('</a>', tag.index + tag[0].length);
+      if (end !== -1) {
+        const inner = html.slice(tag.index + tag[0].length, end);
+        if (!/<a\b/i.test(inner)) label = htmlToText(inner).trim() || undefined;
+      }
+    }
+    out.push({ url, label });
   }
   return out;
 }

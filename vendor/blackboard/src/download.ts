@@ -7,7 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import type { Session } from './auth/session.js';
 import { fileDetailOf, type BlackboardClient, type BbContent } from './client/index.js';
 import { BlackboardError } from './lib/errors.js';
-import { extractEmbeddedFiles } from './lib/extract.js';
+import { embeddedContentFiles } from './lib/brief.js';
 import { fileNameFromHeaders, rawFileUrl } from './lib/files.js';
 
 export interface BlackboardDownloadOptions {
@@ -104,18 +104,12 @@ export async function resolveBlackboardFileTargets(
     // Tenants without the attachments sub-resource return 404/403; not fatal.
   }
 
-  const bodyHtml = item.body?.displayText ?? item.body?.rawText ?? '';
-  for (const emb of extractEmbeddedFiles(bodyHtml)) {
-    if (targets.some((t) => t.url.split('?')[0] === emb.url.split('?')[0])) continue;
-    let decoded = 'embedded';
-    try {
-      decoded = decodeURIComponent(basename(emb.url.split('?')[0]!)) || 'embedded';
-    } catch {
-      decoded = basename(emb.url.split('?')[0]!) || 'embedded';
-    }
+  for (const emb of embeddedContentFiles(item, client.config.baseUrl)) {
+    const url = rawFileUrl({ permanentUrl: emb.url });
+    if (targets.some((t) => t.url === url)) continue;
     targets.push({
-      url: `${emb.url}${emb.url.includes('?') ? '&' : '?'}xythos-download=true`,
-      fileName: decoded,
+      url,
+      fileName: emb.fileName,
       source: 'embedded',
     });
   }
@@ -131,7 +125,8 @@ function pickTarget(targets: BlackboardFileTarget[], wanted: string | undefined)
   }
   if (!wanted) return targets[0]!;
   const needle = wanted.toLowerCase();
-  const hit = targets.find((t) => t.fileName.toLowerCase().includes(needle));
+  const hit = targets.find((t) => t.fileName.toLowerCase() === needle)
+    ?? targets.find((t) => t.fileName.toLowerCase().includes(needle));
   if (!hit) {
     throw new BlackboardError('NOT_FOUND', `No file matching "${wanted}" on this content item.`);
   }

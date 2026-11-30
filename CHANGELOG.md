@@ -5,6 +5,9 @@ Detailed Chinese release notes for published versions live under `docs/releases/
 
 ## [Unreleased]
 
+### Fixed
+- Blackboard now lists, reads and downloads files linked from assignment instructions, including links that use the school's full URL.
+
 ### Added
 - **Canvas original file downloads** (`lms download` CLI & `lms_download_file` MCP tool): stream original files with size/HTML/PDF checks, CDN credential stripping, atomic no-replace publication, and bounded module/page fallback when Canvas course Files returns 403.
 - **Repository automation & community infrastructure**:

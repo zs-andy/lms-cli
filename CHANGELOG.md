@@ -6,6 +6,7 @@ Detailed Chinese release notes for published versions live under `docs/releases/
 ## [Unreleased]
 
 ### Fixed
+- Blackboard can read files linked from course announcements. File listings now identify incomplete directories and attachment queries alongside the files found.
 - Blackboard now lists, reads and downloads files linked from assignment instructions, including links that use the school's full URL.
 
 ### Added

@@ -20,6 +20,8 @@ Additional patches in this distribution: longer Canvas announcement bodies with 
 
 The Blackboard connector also discovers files embedded in assignment instructions. It resolves same-origin file links for the content, read and download tools and checks cached file contents before reuse.
 
+Blackboard announcement listings expose same-origin attachment references for the text reader. The course file listing reports partial directory and attachment queries.
+
 ## Other dependencies
 
 The official Model Context Protocol TypeScript SDK supplies client/server transports and schemas. Electron and electron-builder supply the authorization app and installers. `@napi-rs/keyring` / keyring-rs supply system credential storage. Commander supplies CLI parsing, Ajv schema validation, Zod data validation, proper-lockfile local write coordination, tough-cookie cookie jars, unpdf document extraction, and ical-generator standards-based calendar serialization.

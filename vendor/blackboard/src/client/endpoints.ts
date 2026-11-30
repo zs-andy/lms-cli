@@ -145,6 +145,7 @@ export const DEFAULT_ENDPOINTS = {
 
   // ── announcements ───────────────────────────────────────────────────────
   courseAnnouncements: '/learn/api/v1/courses/{courseId}/announcements',
+  courseAnnouncement: '/learn/api/v1/courses/{courseId}/announcements/{announcementId}',
   announcementCounts: '/learn/api/v1/courses/{courseId}/announcements/counts',
 
   // ── calendar & deadlines ────────────────────────────────────────────────

@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { basename } from 'node:path';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { getClient, guard, text, table, clip, section } from './helpers.js';
 import {
@@ -7,7 +6,8 @@ import {
 } from '../client/index.js';
 import { BlackboardError } from '../lib/errors.js';
 import { downloadToDisk, rawFileUrl, courseSubdir, fmtBytes, safeFileName } from '../lib/files.js';
-import { extractText, extractEmbeddedFiles } from '../lib/extract.js';
+import { extractText } from '../lib/extract.js';
+import { embeddedContentFiles } from '../lib/brief.js';
 import { handlerLabel } from './content.js';
 import {
   recogniseExternalDocument, fetchExternalDocument, linkTargetOf, externalFileName,
@@ -72,12 +72,12 @@ async function resolveFileTargets(
     // Tenants without the attachments sub-resource return 404/403; not fatal.
   }
 
-  const bodyHtml = item.body?.displayText ?? item.body?.rawText ?? '';
-  for (const emb of extractEmbeddedFiles(bodyHtml)) {
-    if (targets.some((t) => t.url.split('?')[0] === emb.url.split('?')[0])) continue;
+  for (const emb of embeddedContentFiles(item, client.config.baseUrl)) {
+    const url = rawFileUrl({ permanentUrl: emb.url });
+    if (targets.some((t) => t.url === url)) continue;
     targets.push({
-      url: `${emb.url}${emb.url.includes('?') ? '&' : '?'}xythos-download=true`,
-      fileName: safeFileName(decodeURIComponent(basename(emb.url.split('?')[0]!)), 'embedded'),
+      url,
+      fileName: emb.fileName,
       source: 'embedded',
     });
   }
@@ -120,7 +120,8 @@ function pickTarget(targets: FileTarget[], wanted: string | undefined): FileTarg
   }
   if (!wanted) return targets[0]!;
   const needle = wanted.toLowerCase();
-  const hit = targets.find((t) => t.fileName.toLowerCase().includes(needle));
+  const hit = targets.find((t) => t.fileName.toLowerCase() === needle)
+    ?? targets.find((t) => t.fileName.toLowerCase().includes(needle));
   if (!hit) {
     throw new BlackboardError('NOT_FOUND', `No file matching "${wanted}" on this item.`, {
       hint: `Available: ${targets.map((t) => t.fileName).join(', ')}`,
@@ -192,9 +193,8 @@ export function registerFileTools(server: McpServer): void {
           );
         }
 
-        const bodyHtml = node.body?.displayText ?? node.body?.rawText ?? '';
-        for (const emb of extractEmbeddedFiles(bodyHtml)) {
-          push(node, decodeURIComponent(basename(emb.url.split('?')[0]!)), undefined, undefined, 'embedded');
+        for (const emb of embeddedContentFiles(node, client.config.baseUrl)) {
+          push(node, emb.fileName, undefined, undefined, 'embedded');
         }
 
         // The attachments probe is one request per item, so it is opt-in.

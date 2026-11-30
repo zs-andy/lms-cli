@@ -88,6 +88,20 @@ test('streams exact original bytes and SHA-256; duplicate downloads preserve old
   await assert.rejects(saveBlackboardFile(client, { ...options, on_conflict: 'error' }), /DOWNLOAD_EXISTS/);
 });
 
+test('downloads the named handout from the assignment instructions', async t => {
+  const handler = 'resource/x-bb-asmt-test-link';
+  const instructions = `<a href="${origin}/bbcswebdav/xid-1">old-notes.pdf</a>
+    <a href="${origin}/bbcswebdav/xid-2">notes.pdf</a>`;
+  const { client, options } = await fixture(t, {
+    content: { id: '_456_1', contentHandler: handler,
+      contentDetail: { [handler]: { test: { assessment: { instructions: { rawText: instructions } } } } } },
+  });
+  const saved = await saveBlackboardFile(client, { ...options, source_file: 'notes.pdf' });
+  assert.equal(new URL(saved.source_url).pathname, '/bbcswebdav/xid-2');
+  assert.equal(saved.filename, 'notes.pdf');
+  assert.deepEqual(await readFile(saved.path), pdf);
+});
+
 test('simultaneous identical downloads publish distinct complete files', async t => {
   const { client, options } = await fixture(t);
   const results = await Promise.all(Array.from({ length: 4 }, () => saveBlackboardFile(client, options)));

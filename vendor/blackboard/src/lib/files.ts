@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { writeFileSync, existsSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname, basename } from 'node:path';
 import { ensureDir } from './paths.js';
 import { BlackboardError } from './errors.js';
@@ -142,10 +142,11 @@ export async function downloadToDisk(
 
   // If the exact file is already there, don't write a duplicate.
   const direct = join(opts.dir, fileName);
+  const existing = opts.reuseExisting !== false && existsSync(direct) ? statSync(direct) : undefined;
   if (
-    opts.reuseExisting !== false &&
-    existsSync(direct) &&
-    statSync(direct).size === data.byteLength
+    existing?.isFile() &&
+    existing.size === data.byteLength &&
+    createHash('sha256').update(readFileSync(direct)).digest('hex') === sha256
   ) {
     return {
       path: direct,

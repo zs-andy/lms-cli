@@ -72,7 +72,7 @@
     "zod": "4.6.7"
   },
   "optionalDependencies": {
-    "electron": "45.4.1"
+    "electron": "45.5.0"
   },
   "devDependencies": {
     "@electron/osx-sign": "2.7.2",

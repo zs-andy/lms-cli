@@ -1,4 +1,6 @@
+import { LmsError } from '../../errors.js';
 import type { PlatformDefinition } from '../types.js';
+import { BlackboardDownloadShape } from './download-schema.js';
 
 export const blackboard = {
   id: 'blackboard' as const,
@@ -10,6 +12,42 @@ export const blackboard = {
   download: {
     tool: 'bb_download_file',
     note: 'Pass Blackboard courseId, contentId (optional source_file substring), and an absolute directory.',
+    matchesCliInput: input => Boolean(input.course || input.sourceFile),
+    buildCliArgs: input => {
+      if (!input.course) {
+        throw new LmsError('BAD_INPUT', 'Blackboard downloads require --course <courseId>.');
+      }
+      return {
+        courseId: input.course,
+        contentId: input.target,
+        directory: input.directory,
+        ...(input.sourceFile ? { source_file: input.sourceFile } : {}),
+        ...(input.filename ? { filename: input.filename } : {}),
+        on_conflict: input.onConflict,
+        ...(input.maxBytes !== undefined ? { max_bytes: input.maxBytes } : {}),
+        ...(input.extraArgs ?? {}),
+      };
+    },
+    mcpFields: {
+      courseId: BlackboardDownloadShape.courseId.optional(),
+      contentId: BlackboardDownloadShape.contentId.optional(),
+      source_file: BlackboardDownloadShape.source_file,
+    },
+    matchesMcpInput: input => input.courseId !== undefined || input.contentId !== undefined || input.source_file !== undefined,
+    buildMcpArgs: input => {
+      if (!input.courseId || !input.contentId) {
+        throw new LmsError('DOWNLOAD_INPUT', 'Blackboard downloads require courseId and contentId.');
+      }
+      return {
+        courseId: input.courseId,
+        contentId: input.contentId,
+        directory: input.directory,
+        ...(input.source_file ? { source_file: input.source_file } : {}),
+        ...(input.filename ? { filename: input.filename } : {}),
+        on_conflict: input.on_conflict,
+        ...(input.max_bytes !== undefined ? { max_bytes: input.max_bytes } : {}),
+      };
+    },
   },
   writeTools: [
     {
@@ -29,6 +67,39 @@ export const blackboard = {
       description: 'Submit text to a Blackboard assignment for grading (text only; file attachment upload awaits HAR verification). Requires explicit confirmation.',
     },
   ],
+  writeActions: {
+    upload: () => {
+      throw new LmsError(
+        'UPLOAD_UNSUPPORTED',
+        'Blackboard binary file upload awaits live HAR verification (see src/platforms/blackboard/upload-contract.ts). Text drafts/submissions are supported via `lms submit --platform blackboard`.',
+      );
+    },
+    submit: input => {
+      if (!input.course) throw new LmsError('BAD_INPUT', 'Blackboard submit requires --course <courseId>.');
+      if (input.filePaths.length) {
+        throw new LmsError('UPLOAD_UNSUPPORTED', 'Blackboard file attachment upload is not yet supported; use --text or --text-file.');
+      }
+      if (!input.text?.trim()) {
+        throw new LmsError('BAD_INPUT', 'Blackboard submit requires --text or --text-file.');
+      }
+      if (input.draft) {
+        return {
+          tool: 'bb_save_draft',
+          args: { courseId: input.course, columnId: input.assignment, text: input.text, ...(input.extraArgs ?? {}) },
+        };
+      }
+      return {
+        tool: 'bb_submit_assignment',
+        args: {
+          courseId: input.course,
+          columnId: input.assignment,
+          text: input.text,
+          ...(input.allowResubmit ? { allowResubmit: true } : {}),
+          ...(input.extraArgs ?? {}),
+        },
+      };
+    },
+  },
   discovery: {
     mode: 'preset-and-manual',
     sourceId: 'blackboard-directory',

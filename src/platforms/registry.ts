@@ -14,17 +14,20 @@ export interface RegisteredWriteTool {
   tool: WriteToolDefinition;
 }
 
+const RESERVED_DOWNLOAD_FIELDS = new Set(['profile', 'platform', 'directory', 'filename', 'on_conflict', 'max_bytes', 'args']);
+
 /** Fail closed on mistakes in a contribution instead of silently routing to the wrong MCP. */
 export function createRegistry(definitions: readonly PlatformDefinition[]) {
   const byId = new Map<string, PlatformDefinition>();
   const byTool = new Map<string, PlatformDefinition>();
   const byWriteTool = new Map<string, RegisteredWriteTool>();
+  const seenDownloadFields = new Map<string, string>();
   const reserved = new Set([
     'all', 'id', 'label', 'timezone', 'preset', 'profile', 'json', 'help', 'version',
     'init', 'presets', 'profiles', 'auth', 'tools', 'download', 'call', 'overview',
     'check', 'ask', 'mcp', 'mcp-config', 'items', 'doctor', 'setup', 'connect', 'update',
     'schools', 'school', 'platform', 'offline', 'manual', 'writes', 'write', 'upload',
-    'submit', 'reply', 'audit', 'constructor', 'prototype', '__proto__',
+    'submit', 'reply', 'audit', 'oauth', 'constructor', 'prototype', '__proto__',
   ]);
   for (const definition of definitions) {
     const fail = (reason: string): never => { throw new Error(`Invalid platform ${definition.id}: ${reason}`); };
@@ -32,8 +35,29 @@ export function createRegistry(definitions: readonly PlatformDefinition[]) {
     if (!definition.label.trim() || !definition.limitations.trim()) fail('label and limitations are required');
     if (!definition.environmentPrefixes.length || definition.environmentPrefixes.some(prefix => !/^[A-Z][A-Z0-9_]*_$/.test(prefix) || /^(LMS_|NODE_|ELECTRON_)/.test(prefix))) fail('declare only upstream environment namespaces');
     if (definition.authModes !== undefined) {
-      if (!definition.authModes.length || new Set(definition.authModes).size !== definition.authModes.length || definition.authModes.some(m => m !== 'cookie' && m !== 'token')) {
-        fail('authModes must contain unique supported modes ("cookie" or "token")');
+      if (!definition.authModes.length || new Set(definition.authModes).size !== definition.authModes.length || definition.authModes.some(m => m !== 'cookie' && m !== 'token' && m !== 'oauth')) {
+        fail('authModes must contain unique supported modes ("cookie", "token", or "oauth")');
+      }
+    }
+    const supportsOAuth = definition.authModes?.includes('oauth') ?? false;
+    if (supportsOAuth && !definition.oauth) fail('authModes includes "oauth" but oauth capability is missing');
+    if (definition.oauth) {
+      if (!supportsOAuth) fail('oauth capability declared without "oauth" in authModes');
+      if (!definition.oauth.defaultScopes.length || definition.oauth.defaultScopes.some(s => !s.trim())) {
+        fail('oauth.defaultScopes must contain at least one non-empty scope');
+      }
+      if (definition.oauth.callbackPath && (!definition.oauth.callbackPath.startsWith('/') || definition.oauth.callbackPath.startsWith('//'))) {
+        fail('oauth.callbackPath must be a clean relative path');
+      }
+      const sample = (() => {
+        try { return definition.oauth.resolveEndpoints('https://example.edu'); }
+        catch { return fail('oauth.resolveEndpoints threw for a sample origin'); }
+      })();
+      for (const endpoint of [sample.authorizationEndpoint, sample.tokenEndpoint, ...(sample.revocationEndpoint ? [sample.revocationEndpoint] : [])]) {
+        try {
+          const u = new URL(endpoint);
+          if (u.protocol !== 'https:' || u.username || u.password) throw new Error();
+        } catch { fail(`oauth endpoint must be an HTTPS URL without credentials: ${endpoint}`); }
       }
     }
     if (definition.login.cookieNames.global || definition.login.cookieNames.sticky || !definition.login.sessionCookieNames.length || definition.login.sessionCookieNames.some(name => !definition.login.cookieNames.test(name))) fail('invalid cookie policy');
@@ -52,6 +76,15 @@ export function createRegistry(definitions: readonly PlatformDefinition[]) {
       if (!definition.localFileTools?.includes(definition.download.tool) || !definition.download.note.trim()) {
         fail(`download capability must reference a declared localFileTool: ${definition.download.tool}`);
       }
+      if (typeof definition.download.buildCliArgs !== 'function' || typeof definition.download.buildMcpArgs !== 'function') {
+        fail('download capability must provide buildCliArgs and buildMcpArgs');
+      }
+      for (const field of Object.keys(definition.download.mcpFields ?? {})) {
+        if (RESERVED_DOWNLOAD_FIELDS.has(field) || seenDownloadFields.has(field)) {
+          fail(`download mcpFields key "${field}" is reserved or already claimed by ${seenDownloadFields.get(field)}`);
+        }
+        seenDownloadFields.set(field, definition.id);
+      }
     }
     for (const write of definition.writeTools ?? []) {
       if (!/^[a-z][a-z0-9_]*$/.test(write.name) || byTool.has(write.name) || byWriteTool.has(write.name)) {
@@ -62,6 +95,12 @@ export function createRegistry(definitions: readonly PlatformDefinition[]) {
         fail(`write tool ${write.name} (${write.tier}) must set requiresConfirm: true`);
       }
       byWriteTool.set(write.name, { platform: definition, tool: write });
+    }
+    if (definition.writeActions && !(definition.writeTools?.length)) {
+      fail('writeActions requires at least one declared writeTool');
+    }
+    if (definition.discovery?.mode === 'online-directory' && typeof definition.discovery.searchOnline !== 'function') {
+      fail('online-directory discovery requires a searchOnline function');
     }
     for (const name of [...Object.values(definition.aliases), definition.probes.identity.tool, definition.probes.courses.tool]) {
       if (!definition.readTools.includes(name)) fail(`alias/probe references an unreviewed tool: ${name}`);

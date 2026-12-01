@@ -28,7 +28,7 @@ export async function configureEnvironment(
 
 /** Passwords and IdP cookies never enter this boundary. Validation errors are redacted. */
 export async function validateCredential(p: Profile, platform: Platform, candidate: CredentialCandidate): Promise<Secret> {
-  if (!candidate || !['cookie', 'token'].includes(candidate.kind) || typeof candidate.value !== 'string' || !candidate.value || candidate.value.length > 200_000 || /[\r\n]/.test(candidate.value) ||
+  if (!candidate || !['cookie', 'token', 'oauth'].includes(candidate.kind) || typeof candidate.value !== 'string' || !candidate.value || candidate.value.length > 200_000 || /[\r\n]/.test(candidate.value) ||
     (candidate.userAgent !== undefined && (typeof candidate.userAgent !== 'string' || candidate.userAgent.length > 4096 || /[\r\n]/.test(candidate.userAgent)))) {
     throw new LmsError('BAD_INPUT', 'Invalid credential input.');
   }

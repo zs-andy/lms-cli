@@ -1,4 +1,6 @@
+import { LmsError } from '../../errors.js';
 import type { PlatformDefinition } from '../types.js';
+import { MoodleDownloadShape } from './download-schema.js';
 
 export const moodle = {
   id: 'moodle' as const,
@@ -10,6 +12,36 @@ export const moodle = {
   download: {
     tool: 'moodle_download_file',
     note: 'Pass a same-site Moodle pluginfile URL (from moodle_get_course_contents) and an absolute directory.',
+    matchesCliInput: input => /^https:\/\//i.test(input.target) && !input.course && !input.sourceFile,
+    buildCliArgs: input => {
+      if (input.course || input.sourceFile) {
+        throw new LmsError('BAD_INPUT', '--course and --source-file are not valid for Moodle downloads.');
+      }
+      return {
+        file_url: input.target,
+        directory: input.directory,
+        ...(input.filename ? { filename: input.filename } : {}),
+        on_conflict: input.onConflict,
+        ...(input.maxBytes !== undefined ? { max_bytes: input.maxBytes } : {}),
+        ...(input.extraArgs ?? {}),
+      };
+    },
+    mcpFields: {
+      file_url: MoodleDownloadShape.file_url.optional(),
+    },
+    matchesMcpInput: input => input.file_url !== undefined,
+    buildMcpArgs: input => {
+      if (!input.file_url) {
+        throw new LmsError('DOWNLOAD_INPUT', 'Moodle downloads require file_url.');
+      }
+      return {
+        file_url: input.file_url,
+        directory: input.directory,
+        ...(input.filename ? { filename: input.filename } : {}),
+        on_conflict: input.on_conflict,
+        ...(input.max_bytes !== undefined ? { max_bytes: input.max_bytes } : {}),
+      };
+    },
   },
   writeTools: [
     {
@@ -45,6 +77,44 @@ export const moodle = {
       description: 'Post a reply to a Moodle forum discussion via mod_forum_add_discussion_post. Requires explicit confirmation.',
     },
   ],
+  writeActions: {
+    upload: input => ({
+      tool: 'moodle_upload_draft_file',
+      args: {
+        file_path: input.filePath,
+        ...(input.itemid !== undefined ? { itemid: Number(input.itemid) } : {}),
+        ...(input.filename ? { filename: input.filename } : {}),
+        ...(input.extraArgs ?? {}),
+      },
+    }),
+    submit: input => {
+      const common = {
+        assignment_id: Number(input.assignment),
+        ...(input.text ? { text: input.text } : {}),
+        ...(input.draftItemId !== undefined ? { draft_itemid: Number(input.draftItemId) } : {}),
+        ...(input.filePaths.length ? { file_paths: input.filePaths } : {}),
+        ...(input.extraArgs ?? {}),
+      };
+      return {
+        tool: input.draft ? 'moodle_save_assignment_draft' : 'moodle_submit_assignment',
+        args: common,
+      };
+    },
+    reply: input => {
+      if (!input.post || !input.subject) {
+        throw new LmsError('BAD_INPUT', 'Moodle reply requires --post <id> and --subject <text>.');
+      }
+      return {
+        tool: 'moodle_reply_discussion',
+        args: {
+          post_id: Number(input.post),
+          subject: input.subject,
+          message: input.message,
+          ...(input.extraArgs ?? {}),
+        },
+      };
+    },
+  },
   discovery: {
     mode: 'preset-and-manual',
     sourceId: 'moodle-directory',

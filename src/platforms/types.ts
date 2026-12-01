@@ -1,5 +1,5 @@
 /** Public contract for built-in, reviewed platform integrations. No vendor imports here. */
-export type AuthMode = 'cookie' | 'token';
+export type AuthMode = 'cookie' | 'token' | 'oauth';
 
 /** Profile-level remote write posture. Defaults to 'readonly' when omitted. */
 export type WriteMode = 'readonly' | 'draft' | 'standard';
@@ -21,20 +21,125 @@ export interface WriteToolDefinition {
   description: string;
 }
 
+export interface CliDownloadRequest {
+  target: string;
+  directory: string;
+  course?: string;
+  sourceFile?: string;
+  filename?: string;
+  onConflict: 'rename' | 'error';
+  maxBytes?: number;
+  extraArgs?: Record<string, unknown>;
+}
+
 export interface DownloadCapability {
   /** Exact tool name in localFileTools used by `lms download` / `lms_download_file`. */
   tool: string;
   note: string;
+  /** Optional heuristic to auto-select this platform when `--platform` is omitted on CLI. */
+  matchesCliInput?: (input: CliDownloadRequest) => boolean;
+  /** Map unified CLI download flags to this platform's exact upstream tool arguments. */
+  buildCliArgs: (input: CliDownloadRequest) => Record<string, unknown>;
+  /** Additional Zod schema fields merged into MCP `lms_download_file`. */
+  mcpFields?: Readonly<Record<string, unknown>>;
+  /** Optional heuristic to auto-select this platform in MCP `lms_download_file` when `platform` is omitted. */
+  matchesMcpInput?: (input: Record<string, unknown>) => boolean;
+  /** Map MCP `lms_download_file` arguments to this platform's exact upstream tool arguments. */
+  buildMcpArgs: (input: Record<string, unknown>) => Record<string, unknown>;
+}
+
+export interface CliUploadRequest {
+  filePath: string;
+  course?: string;
+  assignment?: string;
+  folder?: string;
+  itemid?: string;
+  filename?: string;
+  extraArgs?: Record<string, unknown>;
+}
+
+export interface CliSubmitRequest {
+  course?: string;
+  assignment: string;
+  filePaths: string[];
+  fileIds: number[];
+  draftItemId?: string;
+  text?: string;
+  url?: string;
+  comment?: string;
+  draft: boolean;
+  allowResubmit: boolean;
+  extraArgs?: Record<string, unknown>;
+}
+
+export interface CliReplyRequest {
+  course?: string;
+  topic?: string;
+  entry?: string;
+  post?: string;
+  subject?: string;
+  message: string;
+  extraArgs?: Record<string, unknown>;
+}
+
+export interface ResolvedWriteAction {
+  /** Exact reviewed write tool name declared in this platform's `writeTools`. */
+  tool: string;
+  args: Record<string, unknown>;
+}
+
+export interface WriteActionsCapability {
+  upload?: (input: CliUploadRequest) => ResolvedWriteAction;
+  submit?: (input: CliSubmitRequest) => ResolvedWriteAction;
+  reply?: (input: CliReplyRequest) => ResolvedWriteAction;
+}
+
+export interface DirectoryMatch {
+  id: string;
+  name: string;
+  url: string;
+  timezone?: string;
+  region?: string;
+  authHint?: string;
 }
 
 export interface DiscoveryCapability {
   mode: 'online-directory' | 'preset-and-manual';
   sourceId: string;
   note: string;
+  unavailableMessage?: string;
+  /**
+   * Optional unauthenticated public school directory lookup.
+   * Must never send user credentials, follow unsafe redirects, or exceed bounded response sizes.
+   */
+  searchOnline?: (query: string, fetcher: typeof fetch) => Promise<DirectoryMatch[]>;
+}
+
+export interface OAuthEndpoints {
+  authorizationEndpoint: string;
+  tokenEndpoint: string;
+  revocationEndpoint?: string;
+}
+
+export interface OAuthCapability {
+  /** Resolve HTTPS OAuth 2.0 endpoints for a configured school base URL. */
+  resolveEndpoints: (origin: string) => OAuthEndpoints;
+  /** Default read-only OAuth scopes requested during authorization. */
+  defaultScopes: readonly string[];
+  /** Optional write scopes requested only when explicitly opted in on a write-enabled profile. */
+  writeScopes?: readonly string[];
+  /** Whether a user/institution-registered client_id is required (defaults to true). */
+  requiresClientId?: boolean;
+  /** Optional public native client ID (never embed client secrets). */
+  defaultClientId?: string;
+  /** Loopback callback path on 127.0.0.1 (defaults to '/oauth/callback'). */
+  callbackPath?: string;
+  /** Optional static query params appended to the authorization URL (e.g. access_type=offline). */
+  extraAuthParams?: Readonly<Record<string, string>>;
 }
 
 export interface CredentialCandidate {
-  kind: 'cookie' | 'token';
+  kind: 'cookie' | 'token' | 'oauth';
   value: string;
   userAgent?: string;
 }
@@ -89,6 +194,8 @@ export interface PlatformDefinition {
   label: string;
   /** Supported authentication modes for this platform (defaults to ['cookie']). */
   authModes?: readonly AuthMode[];
+  /** OAuth 2.0 PKCE descriptor; required when authModes includes 'oauth'. */
+  oauth?: OAuthCapability;
   /** Whether deployments under an HTTPS URL subpath (e.g. https://school.edu/moodle) are supported. */
   supportsSubpath?: boolean;
   /** All upstream environment namespaces that must be cleared before importing the runtime. */
@@ -101,6 +208,8 @@ export interface PlatformDefinition {
   download?: DownloadCapability;
   /** Reviewed remote write tools; gated by per-profile write policy and explicit confirmation. */
   writeTools?: readonly WriteToolDefinition[];
+  /** Optional declarative CLI shortcut mappings for `lms upload` / `lms submit` / `lms reply`. */
+  writeActions?: WriteActionsCapability;
   /** Optional school discovery capability metadata for `lms schools search`. */
   discovery?: DiscoveryCapability;
   aliases: Readonly<Record<string, string>>;

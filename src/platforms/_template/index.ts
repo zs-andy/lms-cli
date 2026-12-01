@@ -5,22 +5,44 @@ export const example = {
   id: 'example' as const,
   label: 'Example LMS',
   authModes: ['cookie'] as const,
+  // Optional: include 'oauth' in authModes and declare `oauth` for RFC 7636 PKCE + 127.0.0.1 loopback login.
+  // oauth: {
+  //   resolveEndpoints: origin => ({
+  //     authorizationEndpoint: `${origin}/oauth/authorize`,
+  //     tokenEndpoint: `${origin}/oauth/token`,
+  //   }),
+  //   defaultScopes: ['read:profile', 'read:courses'],
+  //   writeScopes: ['write:submissions'],
+  //   requiresClientId: true,
+  // },
   supportsSubpath: false,
   environmentPrefixes: ['EXAMPLE_'],
   // Audit the implementation of each tool, including indirect side effects.
   readTools: ['example_profile', 'example_courses'],
-  // Optional: reviewed local file downloads (never exposed via read-only lms_call / lms_batch).
+  // Optional: reviewed local file downloads (automatically wires `lms download` and `lms_download_file` with zero core edits).
   // localFileTools: ['example_download_file'],
-  // download: { tool: 'example_download_file', note: 'Pass file identifier and an absolute local directory.' },
+  // download: {
+  //   tool: 'example_download_file',
+  //   note: 'Pass example file ID and an absolute local directory.',
+  //   buildCliArgs: input => ({ file_id: input.target, directory: input.directory, ...(input.extraArgs ?? {}) }),
+  //   mcpFields: { example_file_id: z.string().optional() },
+  //   matchesMcpInput: input => input.example_file_id !== undefined,
+  //   buildMcpArgs: input => ({ file_id: input.example_file_id, directory: input.directory }),
+  // },
   // Optional: reviewed remote writes (gated by profile write policy & explicit confirmation; never include quizzes/raw HTTP).
   // writeTools: [
   //   { name: 'example_upload_draft', tier: 'draft', category: 'upload', reversible: true, requiresConfirm: false, description: 'Upload a private draft file.' },
   //   { name: 'example_submit_assignment', tier: 'submit', category: 'submit', reversible: false, requiresConfirm: true, description: 'Submit an assignment after explicit confirmation.' },
   // ],
+  // writeActions: {
+  //   upload: input => ({ tool: 'example_upload_draft', args: { file_path: input.filePath } }),
+  //   submit: input => ({ tool: 'example_submit_assignment', args: { assignment_id: input.assignment } }),
+  // },
   discovery: {
     mode: 'preset-and-manual',
     sourceId: 'example-directory',
     note: 'Example LMS supports local presets and manual HTTPS URL configuration.',
+    // For platforms with a public unauthenticated directory API, set mode: 'online-directory' and provide searchOnline(query, fetcher).
   },
   aliases: { profile: 'example_profile', courses: 'example_courses' },
   courseArgument: { name: 'course_id', type: 'string' },

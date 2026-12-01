@@ -124,3 +124,19 @@ test('public core and platform metadata never import vendor implementations dire
     assert.doesNotMatch(source, /from\s*['"][^'"]*(?:vendor\/|runtime\.js)/, id);
   }
 });
+
+test('core routing files stay platform-agnostic with zero hardcoded platform ID branches', async () => {
+  const coreFiles = [
+    '../src/cli.ts',
+    '../src/mcp.ts',
+    '../src/backend.ts',
+    '../src/adapter.ts',
+    '../src/clients.ts',
+    '../src/auth/oauth.ts',
+    '../src/auth/cookies.ts',
+  ];
+  for (const rel of coreFiles) {
+    const source = await readFile(new URL(rel, import.meta.url), 'utf8');
+    assert.doesNotMatch(source, /['"](?:canvas|blackboard|moodle)['"]/i, `${rel} must not hardcode built-in platform IDs`);
+  }
+});

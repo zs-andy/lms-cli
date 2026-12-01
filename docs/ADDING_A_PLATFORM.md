@@ -39,13 +39,13 @@ cp -R src/platforms/_template src/platforms/example
 | 字段 | 要求 |
 | --- | --- |
 | `id` / `label` | 稳定机器 ID / 面向用户的名称 |
-| `authModes` | 支持的认证模式列表（`'cookie'`、`'token'`），CLI `auth token` 自动按此派发 |
+| `authModes` / `oauth` | 支持的认证模式列表（`'cookie'`、`'token'`、`'oauth'`）；含 `'oauth'` 时提供 `oauth`（RFC 7636 PKCE 端点与 scopes），CLI `auth token` / `auth oauth` 自动按此派发 |
 | `supportsSubpath` | 是否支持干净的 HTTPS 子路径部署（如 `https://school.edu/moodle`），默认 `false` |
 | `environmentPrefixes` | 上游读取的全部环境命名空间；worker 清除所有已注册平台的残留环境 |
 | `readTools` | 逐项审核的精确只读工具名；不允许通配、前缀放行 |
-| `localFileTools` / `download` | 可选：本地文件下载工具与声明式下载能力（严禁通过只读 `lms_call` 暴露） |
-| `writeTools` | 可选：逐项审核的写工具清单（声明 `tier`: `draft`/`submit`/`communicate`、`reversible`、`requiresConfirm`；`submit`/`communicate` 必须 `requiresConfirm: true`；严禁包含测验或原始 HTTP） |
-| `discovery` | 可选：学校目录发现模式（`online-directory` 或 `preset-and-manual`）与说明 |
+| `localFileTools` / `download` | 可选：本地文件下载工具与声明式下载适配器（含 `buildCliArgs`/`buildMcpArgs`/`mcpFields`，自动接入 `lms download` 与 `lms_download_file`，无需改核心代码） |
+| `writeTools` / `writeActions` | 可选：逐项审核的写工具清单（`submit`/`communicate` 必须 `requiresConfirm: true`）及 `upload`/`submit`/`reply` CLI 快捷映射；严禁包含测验或原始 HTTP |
+| `discovery` | 可选：学校目录发现模式（`online-directory` + `searchOnline` 回调，或 `preset-and-manual`）与说明 |
 | `aliases` | CLI 资源别名到 `readTools` 的映射，例如 `courses` |
 | `courseArgument` | `--course` 对应的上游参数名及数字/字符串类型 |
 | `login` | 精确 Cookie 名称规则、会话 Cookie、`sessionCookiePattern`（可选前缀正则）、验证 API 路径；不含 IdP Cookie |

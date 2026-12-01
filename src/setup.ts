@@ -2,7 +2,7 @@ import { addProfile, getProfile, initProfile, listPresets, loadConfig, platformU
 import { platformDefinitions } from './platforms/registry.js';
 import { finishLogin, startLogin } from './auth/launch.js';
 import { withBackend } from './backend.js';
-import { connectCodex } from './codex.js';
+import { connectClient, type ClientTarget } from './clients.js';
 import { LmsError, publicError } from './errors.js';
 import { confirm, interactive, question } from './terminal.js';
 import { VERSION } from './version.js';
@@ -10,7 +10,18 @@ import { installedElectron } from './auth/runtime.js';
 import { selectSchool } from './school-selection.js';
 import type { SchoolSearchOptions } from './schools.js';
 
-export type SetupOptions = Partial<Profile> & SchoolSearchOptions & { school?: string; manual?: boolean; preset?: string; yes?: boolean; login?: boolean; codex?: boolean; replacePlugin?: boolean; profile?: string };
+export type SetupClientOption = ClientTarget | 'all' | 'none';
+export type SetupOptions = Partial<Profile> & SchoolSearchOptions & {
+  school?: string;
+  manual?: boolean;
+  preset?: string;
+  yes?: boolean;
+  login?: boolean;
+  codex?: boolean;
+  client?: SetupClientOption | SetupClientOption[];
+  replacePlugin?: boolean;
+  profile?: string;
+};
 
 export async function chooseProfile(options: SetupOptions, ask = question, approve = confirm, find = selectSchool) {
   const existing = await loadConfig();
@@ -81,6 +92,23 @@ export async function diagnostics() {
   return { version: VERSION, node: process.version, os: process.platform, arch: process.arch, authorizationRuntimeInstalled, nativeKeyringModuleLoads };
 }
 
+function resolveSetupClients(options: SetupOptions): ClientTarget[] {
+  if (options.client !== undefined) {
+    const raw = Array.isArray(options.client) ? options.client : [options.client];
+    if (raw.includes('none')) return [];
+    const expanded = raw.flatMap(item => item === 'all' ? (['codex', 'claude', 'cursor'] as string[]) : [item as string]);
+    const valid = new Set<string>(['codex', 'claude', 'claude-desktop', 'cursor', 'mcp']);
+    const unique: ClientTarget[] = [];
+    for (const c of expanded) {
+      if (!valid.has(c)) throw new LmsError('BAD_INPUT', `未知客户端 "${c}"。支持 codex、claude、claude-desktop、cursor、mcp、all 或 none。`);
+      const target = c as ClientTarget;
+      if (!unique.includes(target)) unique.push(target);
+    }
+    return unique;
+  }
+  return options.codex === false ? [] : ['codex'];
+}
+
 export async function setup(options: SetupOptions) {
   const steps: Array<{ step: string; ok: boolean; detail: unknown }> = [];
   const local = await diagnostics();
@@ -89,9 +117,9 @@ export async function setup(options: SetupOptions) {
   const p = await chooseProfile(options);
   const resume = `lms --profile ${p.id} setup`;
   steps.push({ step: 'school', ok: true, detail: { id: p.id, label: p.label, timezone: p.timezone } });
-  if (options.codex !== false) {
-    try { steps.push({ step: 'codex', ok: true, detail: await connectCodex(options) }); }
-    catch (error) { steps.push({ step: 'codex', ok: false, detail: publicError(error) }); }
+  for (const client of resolveSetupClients(options)) {
+    try { steps.push({ step: client, ok: true, detail: await connectClient(client, { replacePlugin: options.replacePlugin }) }); }
+    catch (error) { steps.push({ step: client, ok: false, detail: publicError(error) }); }
   }
   let ready = false;
   if (options.login !== false) {

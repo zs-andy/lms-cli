@@ -60,21 +60,22 @@ MCP (lms_call [RO] | lms_download_file [Local] | lms_write [Opt-in RW] | lms_aud
 
 ## 四、分阶段实施路线
 
-### Phase 1（当前分支已落地）
-- **平台契约升级与去硬编码**：`PlatformDefinition` 支持 `authModes`、`supportsSubpath`、`sessionCookiePattern`、`download`、`writeTools`、`discovery`，`createRegistry` 静态防呆校验。
+### Phase 1（当前分支已全量落地）
+- **彻底去硬编码的平台契约**：`PlatformDefinition` 统一声明 `authModes`（`cookie` / `token` / `oauth`）、`oauth`、`supportsSubpath`、`sessionCookiePattern`、`download`（含 CLI/MCP 参数解析与字段定义）、`writeTools`、`writeActions`（`upload`/`submit`/`reply` 快捷入口映射）与 `discovery`（含在线目录 `searchOnline` 回调）。`cli.ts`、`mcp.ts`、`schools.ts`、`backend.ts` 零平台名 `if/else` 分支，第 4 个平台只需在 `src/platforms/<id>/` 实现并在 `registry.ts` 单点注册即可全链路自动接入。
 - **子路径 URL 与 Moodle 会话修复**：支持 `https://school.edu/moodle` 等干净子路径部署；修复自定义 `MoodleSession*` 前缀在登录 Cookie 筛选中的精确匹配问题。
 - **数据化学校预设库**：迁出硬编码 PolyU 至 [src/data/schools.json](../src/data/schools.json)，支持 `$LMS_HOME/schools.json` / `LMS_SCHOOLS_FILE` 本地扩展目录，并接入 `npm run check:repo` 校验。
+- **OAuth 2.0 PKCE 通用授权通道**：新增 [src/auth/oauth.ts](../src/auth/oauth.ts)（RFC 7636 S256 PKCE + RFC 8252 `127.0.0.1` 临时环回回调 + 常量时间 `state` 校验 + 严格 HTTPS 换票/刷新 + Worker 身份验活后加密入 Vault）及 `lms auth oauth`；Canvas 已接入官方机构 OAuth2 PKCE 与自动刷新。
+- **多 AI 客户端一键接入**：新增 [src/clients.ts](../src/clients.ts)，扩展 `lms connect` 支持 `codex`、`claude`（Claude Code + `--desktop` Claude Desktop）、`cursor` 与通用 `mcp`（`--out` 安全合并），`lms setup --client` 同步支持多客户端选择。
 - **统一写内核 + 审计 + CLI/MCP**：实现 `setProfileWrites`、`Backend.write`、`audit.ts`、`lms write/upload/submit/reply/audit/profiles writes` 与 `lms_write` / `lms_audit_list`。
 - **三平台首期能力**：
-  - **Canvas**：3 步文件上传（`canvas_upload_file`）、作业提交（`canvas_submit_assignment`）、讨论回复（`canvas_reply_discussion`），兼容 Cookie (`X-CSRF-Token`) 与 Bearer Token。
+  - **Canvas**：3 步文件上传（`canvas_upload_file`）、作业提交（`canvas_submit_assignment`）、讨论回复（`canvas_reply_discussion`），兼容 Cookie (`X-CSRF-Token`)、Bearer Token 与 OAuth2 PKCE。
   - **Moodle**：子路径支持、同源安全下载（`moodle_download_file`）、私有草稿区上传（`moodle_upload_draft_file`）、草稿保存（`moodle_save_assignment_draft`）、正式提交（`moodle_submit_assignment`）、论坛回复（`moodle_reply_discussion`）。
   - **Blackboard**：放开已审核文本草稿（`bb_save_draft`）与文本提交（`bb_submit_assignment`），保持测验工具禁用，并预留 [upload-contract.ts](../src/platforms/blackboard/upload-contract.ts) 供社区补齐 HAR 验证后的二进制附件上传。
 
-### Phase 2（下一阶段：开源生态与新平台扩展）
-- **认证扩展（OAuth 2.0 PKCE）**：在 `PlatformDefinition.authModes` 增加 `oauth`，支持 Google Classroom 与官方 OAuth 高校租户。
-- **社区新平台适配器**：基于 `_template` 与 [ADDING_A_PLATFORM.md](ADDING_A_PLATFORM.md) 推进 Brightspace (D2L)、Gradescope、Google Classroom、Sakai 以及社区实测的国内高校平台（如畅课 TronClass、学习通、雨课堂等，遵守各校安全与使用规范）。
+### Phase 2（下一阶段：开源社区新平台适配器与高校预设扩展）
+- **社区新平台适配器**：基于已完成零硬编码升级的 `_template`、OAuth2 PKCE 通道与 [ADDING_A_PLATFORM.md](ADDING_A_PLATFORM.md) 推进 Brightspace (D2L)、Gradescope、Google Classroom、Sakai 以及社区实测的国内高校平台（如畅课 TronClass、学习通、雨课堂等，遵守各校安全与使用规范）。
 - **Blackboard 二进制附件上传**：基于真实 Learn Ultra HAR 抓包实现 `BlackboardAttachmentUploadAdapter` 并注册 `bb_upload_attachment`。
-- **多 AI 客户端一键接入**：扩展 `lms connect` 支持 Claude Code（复用仓库内 `plugins/lms-cli-claude`）、Cursor 及通用 MCP 配置。
+- **真实高校验收与社区预设扩充**：将经实测核验的高校公开地址持续沉淀到 `src/data/schools.json` 与 [COMPATIBILITY.md](COMPATIBILITY.md)。
 
 ### Phase 3（长期治理与高安全确认体验）
 - **带外可视化确认**：为高风险 MCP `submit` / `communicate` 操作提供可选本机确认弹窗或一次性本机确认口令（进一步降低 Agent 侧提示注入风险）。

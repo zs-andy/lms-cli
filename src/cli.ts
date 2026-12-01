@@ -16,12 +16,14 @@ import {
   stateHome,
   useProfile,
   WriteModeSchema,
+  type Profile,
 } from './config.js';
 import { VERSION } from './version.js';
 import { withBackend } from './backend.js';
 import { publicError, LmsError } from './errors.js';
 import { platformFor } from './policy.js';
 import { authStatus, startLogin, finishLogin } from './auth/launch.js';
+import { runOAuthPkceLogin } from './auth/oauth.js';
 import { vault } from './vault.js';
 import { validateInWorker } from './auth/validate.js';
 import { LoginStore } from './auth/preferences.js';
@@ -34,15 +36,18 @@ import {
   platformDownloadTool,
   platformIds,
 } from './platforms/registry.js';
-import { setup, diagnostics } from './setup.js';
+import type { CliDownloadRequest } from './platforms/types.js';
+import { setup, diagnostics, type SetupClientOption } from './setup.js';
 import { connectCodex } from './codex.js';
+import { connectClaude, connectCursor, connectGenericMcp } from './clients.js';
 import { mcpConfig, managedRoot, installManager, installationKind, PACKAGE_MANAGER_UPGRADE_COMMANDS, upgradeGuidance } from './runtime.js';
 import { checkForUpdates, type UpdateInfo } from './updates.js';
 import { confirm, interactive } from './terminal.js';
 import { searchSchools } from './schools.js';
 import { listAudit } from './audit.js';
 
-const program = new Command().name('lms').description('lms-cli · multi-school Canvas / Blackboard / Moodle CLI and Agent tools').version(VERSION).option('-p, --profile <id>', 'School/account profile (defaults to the active profile)').option('--json', 'Explicit machine-readable JSON output (default for structured commands)');
+const platformNamesLabel = platformDefinitions.map(p => p.label).join(' / ');
+const program = new Command().name('lms').description(`lms-cli · multi-school ${platformNamesLabel} CLI and Agent tools`).version(VERSION).option('-p, --profile <id>', 'School/account profile (defaults to the active profile)').option('--json', 'Explicit machine-readable JSON output (default for structured commands)');
 const profileId = () => program.opts().profile as string | undefined;
 const out = (value: any) => { process.stdout.write(`${JSON.stringify(value, null, 2)}\n`); if (value?.ok === false) process.exitCode = 1; };
 const parse = (value: string) => { try { const data = JSON.parse(value); if (!data || Array.isArray(data) || typeof data !== 'object') throw new Error(); return data as Record<string, unknown>; } catch { throw new LmsError('BAD_INPUT', 'Expected a JSON object.'); } };
@@ -65,7 +70,7 @@ const schoolOptions = (command: Command) => {
   }
   return command;
 };
-schoolOptions(program.command('setup').description('一次完成终端配置、Codex 接入、必要授权和连接检查；可安全重跑')
+schoolOptions(program.command('setup').description('一次完成终端配置、客户端接入、必要授权和连接检查；可安全重跑')
   .option('--preset <name>', 'School preset, e.g. polyu').option('--id <id>', 'Optional account ID (generated automatically)')
   .option('--school <query>', '搜索学校名称或域名，在终端选择后配置；也用于添加另一所学校')
   .option('--platform <name>', `学校搜索平台：${platformIds.join(' / ')}`)
@@ -74,11 +79,23 @@ schoolOptions(program.command('setup').description('一次完成终端配置、C
   .option('-y, --yes', '确认给定的学校参数和本机配置；不能跳过学校 MFA')
   .option('--no-login', '只配置，不打开学校授权页面或检查私有接口')
   .option('--no-codex', '只使用 CLI，不修改 Codex 接入')
-  .option('--replace-plugin', '确认替换已安装的同名 lms-cli 插件；不删除学校数据'))
+  .option('--client <name>', '要接入的 AI 客户端（可重复）：codex / claude / claude-desktop / cursor / mcp / all / none', collect, [])
+  .option('--replace-plugin', '确认替换已安装的同名 lms-cli 插件或冲突 MCP 条目；不删除学校数据'))
   .action(async o => {
-    const result = await setup({ ...o, platform: o.platform ? Platform.parse(o.platform) : undefined, profile: profileId() });
+    const clientOpt = (o.client as SetupClientOption[]).length ? (o.client as SetupClientOption[]) : undefined;
+    const result = await setup({ ...o, client: clientOpt, platform: o.platform ? Platform.parse(o.platform) : undefined, profile: profileId() });
     if (!process.stdout.isTTY || program.opts().json) return out(result);
-    const labels: Record<string, string> = { runtime: '运行环境', school: '学校配置', codex: 'Codex 接入', connection: '平台连接', authorization: '学校授权' };
+    const labels: Record<string, string> = {
+      runtime: '运行环境',
+      school: '学校配置',
+      codex: 'Codex 接入',
+      claude: 'Claude Code 接入',
+      'claude-desktop': 'Claude Desktop 接入',
+      cursor: 'Cursor 接入',
+      mcp: '通用 MCP 配置',
+      connection: '平台连接',
+      authorization: '学校授权',
+    };
     for (const step of result.steps) {
       const detail = step.detail as any;
       const summary = step.step === 'runtime' ? `lms-cli ${detail.version} · ${detail.os}/${detail.arch}`
@@ -93,9 +110,26 @@ schoolOptions(program.command('setup').description('一次完成终端配置、C
     }
     process.stdout.write(`${result.next}\n`); if (!result.ok) process.exitCode = 1;
   });
-program.command('connect').description('Connect a client without changing schools or opening login windows')
-  .command('codex').option('-y, --yes', 'Confirm local Codex integration').option('--replace-plugin', 'Replace explicitly identified old lms-cli plugins')
+
+const connect = program.command('connect').description('Connect an AI client (Codex, Claude Code, Claude Desktop, Cursor, or generic MCP) without touching school profiles');
+connect.command('codex').description('Install/update the local Codex plugin marketplace')
+  .option('-y, --yes', 'Confirm local Codex integration')
+  .option('--replace-plugin', 'Replace explicitly identified old lms-cli plugins')
   .action(async o => out(await connectCodex(o)));
+connect.command('claude').description('Configure Claude Code (or Claude Desktop with --desktop) MCP server safely')
+  .option('--desktop', 'Write to Claude Desktop claude_desktop_config.json instead of Claude Code ~/.claude.json')
+  .option('--config <path>', 'Custom absolute JSON config path')
+  .option('--replace-plugin', 'Overwrite an existing conflicting "lms" MCP entry while preserving other servers')
+  .action(async o => out(await connectClaude({ desktop: Boolean(o.desktop), configPath: o.config, replacePlugin: Boolean(o.replacePlugin) })));
+connect.command('cursor').description('Configure Cursor (~/.cursor/mcp.json) MCP server safely')
+  .option('--config <path>', 'Custom absolute JSON config path (e.g. project .cursor/mcp.json)')
+  .option('--replace-plugin', 'Overwrite an existing conflicting "lms" MCP entry while preserving other servers')
+  .action(async o => out(await connectCursor({ configPath: o.config, replacePlugin: Boolean(o.replacePlugin) })));
+connect.command('mcp').description('Print or merge standard MCP configuration JSON for any MCP client (Windsurf, Zed, OpenCode, VS Code, etc.)')
+  .option('--out <path>', 'Optional JSON file path to safely merge mcpServers.lms into')
+  .option('--replace-plugin', 'Overwrite an existing conflicting "lms" MCP entry while preserving other servers')
+  .action(async o => out(await connectGenericMcp({ out: o.out, replacePlugin: Boolean(o.replacePlugin) })));
+
 program.command('update').description('检查新版本；确认后升级托管 CLI，保留学校数据和上一版本')
   .option('--check', '只检查，不下载或安装').option('-y, --yes', '确认安装匹配的新版本')
   .option('--rollback', '回退到保留的上一版本，仍保留学校数据')
@@ -184,7 +218,7 @@ auth.command('status').option('--live', 'Validate by a read request, instead of 
 });
 const tokenPlatforms = platformDefinitions.filter(def => platformAuthModes(def.id).includes('token')).map(def => def.id);
 auth.command('token').description(`Import an institution-permitted API token over stdin only (${tokenPlatforms.join(', ')})`)
-  .option('--platform <name>', `${tokenPlatforms.join(' or ')}`, tokenPlatforms[0] ?? 'canvas')
+  .option('--platform <name>', `${tokenPlatforms.join(' or ')}`, tokenPlatforms[0])
   .requiredOption('--stdin', 'Read token privately from stdin, not CLI arguments')
   .action(async o => {
     const platform = Platform.parse(o.platform);
@@ -194,6 +228,45 @@ auth.command('token').description(`Import an institution-permitted API token ove
     if (process.stdin.isTTY) throw new LmsError('BAD_INPUT', 'Provide the token via a pipe from your password manager; do not put it in shell arguments.');
     let value = ''; for await (const c of process.stdin) { value += c; if (value.length > 16384) throw new LmsError('BAD_INPUT', 'Token is too long.'); }
     out(await validateInWorker(await getProfile(profileId()), platform, { kind: 'token', value: value.trim() }));
+  });
+const oauthPlatforms = platformDefinitions.filter(def => platformAuthModes(def.id).includes('oauth')).map(def => def.id);
+auth.command('oauth').description(`Authorize via OAuth 2.0 PKCE (RFC 7636 + loopback 127.0.0.1 callback) (${oauthPlatforms.join(', ') || 'none'})`)
+  .option('--platform <name>', `${oauthPlatforms.join(' or ')}`, oauthPlatforms[0])
+  .option('--client-id <id>', 'Registered institutional or native OAuth client_id')
+  .option('--client-secret-stdin', 'Read optional confidential client_secret privately from stdin (never CLI args)')
+  .option('--scope <scope>', 'Override OAuth scope (repeatable)', collect, [])
+  .option('--include-write-scopes', 'Also request platform write scopes (requires profile writes to be opted in first)')
+  .option('--no-browser', 'Print the HTTPS authorization URL to stderr instead of opening the system browser')
+  .option('--timeout <seconds>', 'Callback wait timeout in seconds (10-900)', '300')
+  .action(async o => {
+    const platform = Platform.parse(o.platform);
+    const p = await getProfile(profileId());
+    let clientSecret: string | undefined;
+    if (o.clientSecretStdin) {
+      if (process.stdin.isTTY) throw new LmsError('BAD_INPUT', 'Provide the OAuth client_secret via a pipe on stdin; do not put it in shell arguments.');
+      let raw = ''; for await (const c of process.stdin) { raw += c; if (raw.length > 16384) throw new LmsError('BAD_INPUT', 'OAuth client_secret is too long.'); }
+      clientSecret = raw.trim() || undefined;
+    }
+    const timeoutSec = Number(o.timeout);
+    if (!Number.isFinite(timeoutSec) || timeoutSec < 10 || timeoutSec > 900) {
+      throw new LmsError('BAD_INPUT', '--timeout must be between 10 and 900 seconds.');
+    }
+    const result = await runOAuthPkceLogin({
+      profile: p,
+      platform,
+      clientId: o.clientId,
+      clientSecret,
+      scopes: (o.scope as string[]).length ? (o.scope as string[]) : undefined,
+      includeWriteScopes: Boolean(o.includeWriteScopes),
+      noBrowser: o.browser === false,
+      timeoutMs: Math.round(timeoutSec * 1000),
+      onAuthorizationUrl: url => {
+        process.stderr.write(o.browser === false
+          ? `请在浏览器打开以下 HTTPS OAuth 授权地址完成登录：\n${url}\n`
+          : `已启动 OAuth 2.0 PKCE 授权，正在打开系统浏览器（回调监听仅限 127.0.0.1）…\n`);
+      },
+    });
+    out(result);
   });
 auth.command('totp').description('Import an institution-provided TOTP seed privately; the seed stays encrypted on this device')
   .requiredOption('--platform <name>', `${platformIds.join(' or ')}`)
@@ -225,71 +298,62 @@ program.command('tools').description('Discover tools; pass --name to inspect its
     includeWrites: Boolean(o.includeWrites),
   }))));
 
+function pickTargetPlatform(p: Profile, explicit?: string) {
+  if (explicit) return Platform.parse(explicit);
+  const configured = platforms(p);
+  if (configured.length === 1) return configured[0]!;
+  throw new LmsError('BAD_INPUT', `Multiple platforms are configured (${configured.join(', ')}); pass --platform <name>.`);
+}
+
+function resolveDownloadPlatform(p: Profile, request: CliDownloadRequest, explicit?: string): Platform {
+  if (explicit) return Platform.parse(explicit);
+  const configuredDownloaders = platforms(p).map(id => getPlatform(id)).filter(def => Boolean(def.download));
+  const configuredMatches = configuredDownloaders.filter(def => def.download!.matchesCliInput?.(request));
+  if (configuredMatches.length === 1) return configuredMatches[0]!.id as Platform;
+  if (configuredMatches.length === 0 && configuredDownloaders.length === 1) return configuredDownloaders[0]!.id as Platform;
+  const globalMatches = platformDefinitions.filter(def => def.download?.matchesCliInput?.(request));
+  if (globalMatches.length === 1) return globalMatches[0]!.id as Platform;
+  throw new LmsError('BAD_INPUT', `Cannot uniquely infer platform for download; pass --platform <${platformIds.join('|')}>.`);
+}
+
 const downloadPlatforms = platformDefinitions.filter(def => Boolean(platformDownloadTool(def.id))).map(def => def.id);
 program.command('download <idOrUrl>').description(`Save one original file locally without replacing existing files (${downloadPlatforms.join(', ')})`)
   .option('--platform <name>', `${downloadPlatforms.join(' / ')}`)
-  .option('--course <courseId>', 'Blackboard course ID (required when downloading from Blackboard)')
-  .option('--source-file <name>', 'Pick one file by filename substring when a Blackboard content item has several')
+  .option('--course <courseId>', 'Course ID (when required by the target platform)')
+  .option('--source-file <name>', 'Pick one file by filename substring when a content item has several')
   .requiredOption('--directory <path>', 'Absolute destination directory')
   .option('--filename <name>', 'Optional destination filename (no directory separators)')
   .option('--on-conflict <mode>', 'rename or error', 'rename')
   .option('--max-bytes <n>', 'Maximum download bytes (default 536870912, max 1073741824)')
+  .option('--args <json>', 'Optional platform-specific extra download arguments', '{}')
   .action(async (idOrUrl, options) => {
     const p = await getProfile(profileId());
-    const target = options.platform
-      ? Platform.parse(options.platform)
-      : /^https:\/\//i.test(idOrUrl)
-        ? 'moodle'
-        : (options.course || options.sourceFile ? 'blackboard' : 'canvas');
-    const tool = platformDownloadTool(target);
-    if (!tool) {
-      throw new LmsError('UNSUPPORTED_PLATFORM', `Original file downloads are not supported for ${target}.`);
-    }
-    if (!p[target]) throw new LmsError('NOT_CONFIGURED', `${target} is not configured in this profile.`);
     const maxBytes = options.maxBytes !== undefined ? Number(options.maxBytes) : undefined;
     if (maxBytes !== undefined && (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 1024 * 1024 * 1024)) {
       throw new LmsError('BAD_INPUT', '--max-bytes must be an integer between 1 and 1073741824.');
     }
-    let args: Record<string, unknown>;
-    if (target === 'canvas') {
-      if (options.course || options.sourceFile) throw new LmsError('BAD_INPUT', '--course and --source-file are only valid for Blackboard downloads.');
-      const numericId = Number(idOrUrl);
-      if (!Number.isSafeInteger(numericId) || numericId <= 0) throw new LmsError('BAD_INPUT', 'Canvas downloads require a positive numeric file ID.');
-      args = {
-        file_id: numericId,
-        directory: options.directory,
-        ...(options.filename ? { filename: options.filename } : {}),
-        on_conflict: options.onConflict,
-        ...(maxBytes !== undefined ? { max_bytes: maxBytes } : {}),
-      };
-    } else if (target === 'blackboard') {
-      if (!options.course) throw new LmsError('BAD_INPUT', 'Blackboard downloads require --course <courseId>.');
-      args = {
-        courseId: options.course,
-        contentId: idOrUrl,
-        directory: options.directory,
-        ...(options.sourceFile ? { source_file: options.sourceFile } : {}),
-        ...(options.filename ? { filename: options.filename } : {}),
-        on_conflict: options.onConflict,
-        ...(maxBytes !== undefined ? { max_bytes: maxBytes } : {}),
-      };
-    } else if (target === 'moodle') {
-      if (options.course || options.sourceFile) throw new LmsError('BAD_INPUT', '--course and --source-file are only valid for Blackboard downloads.');
-      args = {
-        file_url: idOrUrl,
-        directory: options.directory,
-        ...(options.filename ? { filename: options.filename } : {}),
-        on_conflict: options.onConflict,
-        ...(maxBytes !== undefined ? { max_bytes: maxBytes } : {}),
-      };
-    } else {
-      throw new LmsError('UNSUPPORTED_PLATFORM', `CLI download mapping not configured for ${target}; call ${tool} directly.`);
+    const request: CliDownloadRequest = {
+      target: idOrUrl,
+      directory: options.directory,
+      course: options.course,
+      sourceFile: options.sourceFile,
+      filename: options.filename,
+      onConflict: options.onConflict,
+      maxBytes,
+      extraArgs: parse(options.args),
+    };
+    const target = resolveDownloadPlatform(p, request, options.platform);
+    const definition = getPlatform(target);
+    if (!definition.download) {
+      throw new LmsError('UNSUPPORTED_PLATFORM', `Original file downloads are not supported for ${target}.`);
     }
+    if (!p[target]) throw new LmsError('NOT_CONFIGURED', `${target} is not configured in this profile.`);
+    const args = definition.download.buildCliArgs(request);
     const status = await authStatus(p);
     if (!status.platforms.find(s => s.platform === target)?.authorized) {
       return out({ ok: false, error: { code: 'AUTH_REQUIRED', message: 'Complete school login, then retry this download.' }, authorization: startLogin(p, target) });
     }
-    const result = await withBackend(p.id, b => b.call(p, tool, args));
+    const result = await withBackend(p.id, b => b.call(p, definition.download!.tool, args));
     if (result.error?.code === 'AUTH_REQUIRED') return out({ ...result, authorization: startLogin(p, target) });
     out(result);
   });
@@ -305,60 +369,48 @@ program.command('write <tool>').description('Call an exact, reviewed remote writ
     confirm: Boolean(o.confirm),
   }))));
 
-function pickTargetPlatform(p: ReturnType<typeof Object>, explicit?: string) {
-  if (explicit) return Platform.parse(explicit);
-  const configured = platforms(p as any);
-  if (configured.length === 1) return configured[0]!;
-  throw new LmsError('BAD_INPUT', `Multiple platforms are configured (${configured.join(', ')}); pass --platform <name>.`);
-}
-
-program.command('upload <file>').description('Upload a local file to Canvas (personal or assignment staging) or Moodle draft area')
+program.command('upload <file>').description('Upload a local file via the target platform\'s declared upload action')
   .option('--platform <name>', `${platformIds.join(' / ')}`)
-  .option('--course <id>', 'Canvas course ID (paired with --assignment to stage for a submission)')
-  .option('--assignment <id>', 'Canvas assignment ID (paired with --course)')
-  .option('--folder <path>', 'Canvas personal folder path when uploading to user files')
-  .option('--itemid <id>', 'Existing Moodle draft itemid to append multiple files')
+  .option('--course <id>', 'Course ID (when staging for a submission)')
+  .option('--assignment <id>', 'Assignment ID (when staging for a submission)')
+  .option('--folder <path>', 'Personal folder path when supported')
+  .option('--itemid <id>', 'Existing draft area item ID when supported')
   .option('--filename <name>', 'Optional remote filename override')
+  .option('--args <json>', 'Optional platform-specific extra upload arguments', '{}')
   .option('--dry-run', 'Validate file size, SHA-256, and policy without uploading')
   .action(async (file, o) => {
     const filePath = resolve(file);
     out(await withBackend(profileId(), async (b, p) => {
       const target = pickTargetPlatform(p, o.platform);
-      if (target === 'canvas') {
-        const args: Record<string, unknown> = {
-          file_path: filePath,
-          ...(o.course !== undefined ? { course_id: Number(o.course) } : {}),
-          ...(o.assignment !== undefined ? { assignment_id: Number(o.assignment) } : {}),
-          ...(o.folder ? { folder_path: o.folder } : {}),
-          ...(o.filename ? { filename: o.filename } : {}),
-        };
-        return b.write(p, 'canvas_upload_file', args, { dryRun: Boolean(o.dryRun) });
-      }
-      if (target === 'moodle') {
-        const args: Record<string, unknown> = {
-          file_path: filePath,
-          ...(o.itemid !== undefined ? { itemid: Number(o.itemid) } : {}),
-          ...(o.filename ? { filename: o.filename } : {}),
-        };
-        return b.write(p, 'moodle_upload_draft_file', args, { dryRun: Boolean(o.dryRun) });
-      }
-      throw new LmsError('UPLOAD_UNSUPPORTED', `Binary file upload is not yet implemented for ${target}. Blackboard currently supports text drafts/submissions via lms submit --platform blackboard.`);
+      const handler = getPlatform(target).writeActions?.upload;
+      if (!handler) throw new LmsError('UPLOAD_UNSUPPORTED', `File upload shortcut is not available for ${target}.`);
+      const resolved = handler({
+        filePath,
+        course: o.course,
+        assignment: o.assignment,
+        folder: o.folder,
+        itemid: o.itemid,
+        filename: o.filename,
+        extraArgs: parse(o.args),
+      });
+      return b.write(p, resolved.tool, resolved.args, { dryRun: Boolean(o.dryRun) });
     }));
   });
 
-program.command('submit').description('Stage a draft or submit an assignment across Canvas, Moodle, or Blackboard')
+program.command('submit').description('Stage a draft or submit an assignment via the target platform\'s declared submit action')
   .option('--platform <name>', `${platformIds.join(' / ')}`)
-  .option('--course <id>', 'Course ID (Canvas numeric ID or Blackboard courseId)')
-  .requiredOption('--assignment <id>', 'Assignment ID (Canvas/Moodle numeric ID, or Blackboard columnId)')
+  .option('--course <id>', 'Course ID (when required by the platform)')
+  .requiredOption('--assignment <id>', 'Assignment / grade column ID')
   .option('--file <path>', 'Local file path to upload and attach (repeatable)', collect, [])
-  .option('--file-id <id>', 'Pre-uploaded Canvas file ID (repeatable)', collect, [])
-  .option('--draft-itemid <id>', 'Pre-uploaded Moodle draft itemid')
+  .option('--file-id <id>', 'Pre-uploaded file ID (repeatable)', collect, [])
+  .option('--draft-itemid <id>', 'Pre-uploaded draft area item ID')
   .option('--text <text>', 'Text/HTML submission content')
   .option('--text-file <path>', 'Read submission text from a local UTF-8 file')
-  .option('--url <url>', 'Submission URL (Canvas online_url)')
-  .option('--comment <text>', 'Optional submission comment (Canvas)')
+  .option('--url <url>', 'Submission URL')
+  .option('--comment <text>', 'Optional submission comment')
   .option('--draft', 'Save as draft / stage without final submission')
-  .option('--allow-resubmit', 'Allow overwriting an existing submission (Canvas/Blackboard)')
+  .option('--allow-resubmit', 'Allow overwriting an existing submission')
+  .option('--args <json>', 'Optional platform-specific extra submit arguments', '{}')
   .option('--dry-run', 'Preview and validate without modifying the LMS')
   .option('--confirm', 'Explicitly confirm final submission')
   .action(async o => {
@@ -367,94 +419,51 @@ program.command('submit').description('Stage a draft or submit an assignment acr
     const fileIds = (o.fileId as string[]).map(Number);
     out(await withBackend(profileId(), async (b, p) => {
       const target = pickTargetPlatform(p, o.platform);
-      if (target === 'canvas') {
-        if (!o.course) throw new LmsError('BAD_INPUT', 'Canvas submit requires --course <courseId>.');
-        if (o.draft) {
-          if (filePaths.length !== 1) throw new LmsError('BAD_INPUT', 'Canvas --draft staging accepts exactly one --file <path> to stage into the assignment submission slot.');
-          return b.write(p, 'canvas_upload_file', {
-            file_path: filePaths[0],
-            course_id: Number(o.course),
-            assignment_id: Number(o.assignment),
-          }, { dryRun: Boolean(o.dryRun) });
-        }
-        const hasUpload = filePaths.length > 0 || fileIds.length > 0;
-        const hasText = Boolean(bodyText?.trim());
-        const hasUrl = Boolean(o.url);
-        if ([hasUpload, hasText, hasUrl].filter(Boolean).length !== 1) {
-          throw new LmsError('BAD_INPUT', 'Canvas submit requires exactly one submission payload: --file/--file-id, --text/--text-file, or --url.');
-        }
-        const submissionType = hasUpload ? 'online_upload' : hasUrl ? 'online_url' : 'online_text_entry';
-        return b.write(p, 'canvas_submit_assignment', {
-          course_id: Number(o.course),
-          assignment_id: Number(o.assignment),
-          submission_type: submissionType,
-          ...(fileIds.length ? { file_ids: fileIds } : {}),
-          ...(filePaths.length ? { file_paths: filePaths } : {}),
-          ...(bodyText ? { body: bodyText } : {}),
-          ...(o.url ? { url: o.url } : {}),
-          ...(o.comment ? { comment: o.comment } : {}),
-          ...(o.allowResubmit ? { allow_resubmit: true } : {}),
-        }, { dryRun: Boolean(o.dryRun), confirm: Boolean(o.confirm) });
-      }
-      if (target === 'moodle') {
-        const common = {
-          assignment_id: Number(o.assignment),
-          ...(bodyText ? { text: bodyText } : {}),
-          ...(o.draftItemid !== undefined ? { draft_itemid: Number(o.draftItemid) } : {}),
-          ...(filePaths.length ? { file_paths: filePaths } : {}),
-        };
-        if (o.draft) return b.write(p, 'moodle_save_assignment_draft', common, { dryRun: Boolean(o.dryRun) });
-        return b.write(p, 'moodle_submit_assignment', common, { dryRun: Boolean(o.dryRun), confirm: Boolean(o.confirm) });
-      }
-      if (target === 'blackboard') {
-        if (!o.course) throw new LmsError('BAD_INPUT', 'Blackboard submit requires --course <courseId>.');
-        if (filePaths.length) throw new LmsError('UPLOAD_UNSUPPORTED', 'Blackboard file attachment upload is not yet supported; use --text or --text-file.');
-        if (!bodyText) throw new LmsError('BAD_INPUT', 'Blackboard requires --text or --text-file.');
-        if (o.draft) {
-          return b.write(p, 'bb_save_draft', { courseId: o.course, columnId: o.assignment, text: bodyText }, { dryRun: Boolean(o.dryRun) });
-        }
-        return b.write(p, 'bb_submit_assignment', {
-          courseId: o.course,
-          columnId: o.assignment,
-          text: bodyText,
-          ...(o.allowResubmit ? { allowResubmit: true } : {}),
-        }, { dryRun: Boolean(o.dryRun), confirm: Boolean(o.confirm) });
-      }
-      throw new LmsError('UNSUPPORTED_PLATFORM', `Submit helper is not configured for ${target}; use lms write <tool>.`);
+      const handler = getPlatform(target).writeActions?.submit;
+      if (!handler) throw new LmsError('UNSUPPORTED_PLATFORM', `Submit shortcut is not configured for ${target}; use lms write <tool>.`);
+      const resolved = handler({
+        course: o.course,
+        assignment: o.assignment,
+        filePaths,
+        fileIds,
+        draftItemId: o.draftItemid,
+        text: bodyText,
+        url: o.url,
+        comment: o.comment,
+        draft: Boolean(o.draft),
+        allowResubmit: Boolean(o.allowResubmit),
+        extraArgs: parse(o.args),
+      });
+      return b.write(p, resolved.tool, resolved.args, { dryRun: Boolean(o.dryRun), confirm: Boolean(o.confirm) });
     }));
   });
 
-program.command('reply').description('Post a reply to a Canvas or Moodle course discussion (requires --confirm)')
-  .option('--platform <name>', 'canvas or moodle')
-  .option('--course <id>', 'Canvas course ID')
-  .option('--topic <id>', 'Canvas discussion topic ID')
-  .option('--entry <id>', 'Optional Canvas parent entry ID for nested reply')
-  .option('--post <id>', 'Moodle parent forum post ID')
-  .option('--subject <text>', 'Moodle reply subject')
+program.command('reply').description('Post a reply to a course discussion via the target platform\'s declared reply action (requires --confirm)')
+  .option('--platform <name>', `${platformIds.join(' / ')}`)
+  .option('--course <id>', 'Course ID (when required by the platform)')
+  .option('--topic <id>', 'Discussion topic ID')
+  .option('--entry <id>', 'Optional parent entry ID for nested reply')
+  .option('--post <id>', 'Parent forum post ID')
+  .option('--subject <text>', 'Reply subject')
   .requiredOption('--message <text>', 'Reply message content')
+  .option('--args <json>', 'Optional platform-specific extra reply arguments', '{}')
   .option('--dry-run', 'Validate without posting')
   .option('--confirm', 'Explicitly confirm posting this public course reply')
   .action(async o => {
     out(await withBackend(profileId(), async (b, p) => {
       const target = pickTargetPlatform(p, o.platform);
-      if (target === 'canvas') {
-        if (!o.course || !o.topic) throw new LmsError('BAD_INPUT', 'Canvas reply requires --course <id> and --topic <id>.');
-        return b.write(p, 'canvas_reply_discussion', {
-          course_id: Number(o.course),
-          topic_id: Number(o.topic),
-          ...(o.entry !== undefined ? { entry_id: Number(o.entry) } : {}),
-          message: o.message,
-        }, { dryRun: Boolean(o.dryRun), confirm: Boolean(o.confirm) });
-      }
-      if (target === 'moodle') {
-        if (!o.post || !o.subject) throw new LmsError('BAD_INPUT', 'Moodle reply requires --post <id> and --subject <text>.');
-        return b.write(p, 'moodle_reply_discussion', {
-          post_id: Number(o.post),
-          subject: o.subject,
-          message: o.message,
-        }, { dryRun: Boolean(o.dryRun), confirm: Boolean(o.confirm) });
-      }
-      throw new LmsError('UNSUPPORTED_PLATFORM', `Discussion replies are not supported for ${target}.`);
+      const handler = getPlatform(target).writeActions?.reply;
+      if (!handler) throw new LmsError('UNSUPPORTED_PLATFORM', `Discussion replies are not supported for ${target}.`);
+      const resolved = handler({
+        course: o.course,
+        topic: o.topic,
+        entry: o.entry,
+        post: o.post,
+        subject: o.subject,
+        message: o.message,
+        extraArgs: parse(o.args),
+      });
+      return b.write(p, resolved.tool, resolved.args, { dryRun: Boolean(o.dryRun), confirm: Boolean(o.confirm) });
     }));
   });
 

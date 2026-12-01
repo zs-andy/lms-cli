@@ -32,6 +32,7 @@
     "bin",
     "dist",
     "plugins/lms-cli",
+    "plugins/lms-cli-claude",
     "scripts/launchers",
     "docs",
     "vendor/*/LICENSE",

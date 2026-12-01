@@ -38,13 +38,13 @@ test('Blackboard markdown table escapes pipes safely without mangling Windows ba
 
 test('Blackboard config saves atomically and HAR import reads via a single file descriptor', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'bb-sec-hardening-'));
-  const prevState = process.env.BLACKBOARD_MCP_STATE_DIR;
+  const prevHome = process.env.BLACKBOARD_MCP_HOME;
   const prevUrl = process.env.BLACKBOARD_URL;
-  process.env.BLACKBOARD_MCP_STATE_DIR = dir;
+  process.env.BLACKBOARD_MCP_HOME = dir;
   delete process.env.BLACKBOARD_URL;
   t.after(async () => {
-    if (prevState === undefined) delete process.env.BLACKBOARD_MCP_STATE_DIR;
-    else process.env.BLACKBOARD_MCP_STATE_DIR = prevState;
+    if (prevHome === undefined) delete process.env.BLACKBOARD_MCP_HOME;
+    else process.env.BLACKBOARD_MCP_HOME = prevHome;
     if (prevUrl === undefined) delete process.env.BLACKBOARD_URL;
     else process.env.BLACKBOARD_URL = prevUrl;
     await rm(dir, { recursive: true, force: true });

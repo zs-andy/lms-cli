@@ -3,8 +3,45 @@ import type { PlatformDefinition } from '../types.js';
 export const canvas = {
   id: 'canvas' as const,
   label: 'Canvas',
+  authModes: ['cookie', 'token'] as const,
+  supportsSubpath: false,
   environmentPrefixes: ['CANVAS_'],
   localFileTools: ['canvas_download_file'],
+  download: {
+    tool: 'canvas_download_file',
+    note: 'Pass numeric file_id (from canvas_list_files / modules / pages) and an absolute directory.',
+  },
+  writeTools: [
+    {
+      name: 'canvas_upload_file',
+      tier: 'draft',
+      category: 'upload',
+      reversible: true,
+      requiresConfirm: false,
+      description: 'Upload a local file to Canvas personal files or stage it for an assignment submission (does not submit yet).',
+    },
+    {
+      name: 'canvas_submit_assignment',
+      tier: 'submit',
+      category: 'submit',
+      reversible: false,
+      requiresConfirm: true,
+      description: 'Submit an assignment on Canvas (online_upload, online_text_entry, or online_url). Requires explicit confirmation.',
+    },
+    {
+      name: 'canvas_reply_discussion',
+      tier: 'communicate',
+      category: 'reply',
+      reversible: false,
+      requiresConfirm: true,
+      description: 'Post a reply to a Canvas course discussion topic. Requires explicit confirmation.',
+    },
+  ],
+  discovery: {
+    mode: 'online-directory',
+    sourceId: 'canvas-directory',
+    note: 'Canvas 官方学校目录；结果数量由目录限制，可缩小关键词或改用域名搜索。',
+  },
   readTools: [
     'canvas_get_profile',
     'canvas_list_courses',
@@ -69,6 +106,6 @@ export const canvas = {
       legacyScope: { canvasAnnouncementLookbackDays: 90 },
     };
   },
-  limitations: 'Canvas REST access depends on the institution and account permissions; identity/course checks do not verify all tools.',
+  limitations: 'Canvas REST access depends on the institution and account permissions; identity/course checks do not verify all tools. Write tools require explicit profile opt-in (lms profiles writes).',
   loadRuntime: async () => (await import('./runtime.js')).runtime,
 } satisfies PlatformDefinition;

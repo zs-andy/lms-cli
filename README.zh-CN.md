@@ -4,7 +4,7 @@
 
 # lms-cli
 
-**面向 Canvas、Blackboard 和 Moodle 的多学校命令行工具与只读 MCP 服务。**
+**面向 Canvas、Blackboard 和 Moodle 的多学校命令行工具与默认只读 MCP 服务（支持按账号显式开启、带审计的上传与提交流程）。**
 
 [![CI](https://github.com/zs-andy/lms-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/zs-andy/lms-cli/actions/workflows/ci.yml)
 [![Security & CodeQL](https://github.com/zs-andy/lms-cli/actions/workflows/security.yml/badge.svg)](https://github.com/zs-andy/lms-cli/actions/workflows/security.yml)
@@ -12,7 +12,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-22%2B-339933.svg)](package.json)
 
-[English](README.md) | **简体中文** · [学校兼容性](docs/COMPATIBILITY.md) · [路线图](docs/ROADMAP.md) · [社区讨论](https://github.com/zs-andy/lms-cli/discussions)
+[English](README.md) | **简体中文** · [学校兼容性](docs/COMPATIBILITY.md) · [演进架构](docs/EVOLUTION.md) · [路线图](docs/ROADMAP.md) · [社区讨论](https://github.com/zs-andy/lms-cli/discussions)
 
 </div>
 

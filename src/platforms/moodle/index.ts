@@ -3,7 +3,53 @@ import type { PlatformDefinition } from '../types.js';
 export const moodle = {
   id: 'moodle' as const,
   label: 'Moodle',
+  authModes: ['cookie', 'token'] as const,
+  supportsSubpath: true,
   environmentPrefixes: ['MOODLE_'],
+  localFileTools: ['moodle_download_file'],
+  download: {
+    tool: 'moodle_download_file',
+    note: 'Pass a same-site Moodle pluginfile URL (from moodle_get_course_contents) and an absolute directory.',
+  },
+  writeTools: [
+    {
+      name: 'moodle_upload_draft_file',
+      tier: 'draft',
+      category: 'upload',
+      reversible: true,
+      requiresConfirm: false,
+      description: 'Upload a local file to your private Moodle draft area (invisible to instructors).',
+    },
+    {
+      name: 'moodle_save_assignment_draft',
+      tier: 'draft',
+      category: 'draft',
+      reversible: true,
+      requiresConfirm: false,
+      description: 'Save online text and/or draft files onto a Moodle assignment via mod_assign_save_submission.',
+    },
+    {
+      name: 'moodle_submit_assignment',
+      tier: 'submit',
+      category: 'submit',
+      reversible: false,
+      requiresConfirm: true,
+      description: 'Finalize a Moodle assignment submission via mod_assign_submit_for_grading. Requires explicit confirmation.',
+    },
+    {
+      name: 'moodle_reply_discussion',
+      tier: 'communicate',
+      category: 'reply',
+      reversible: false,
+      requiresConfirm: true,
+      description: 'Post a reply to a Moodle forum discussion via mod_forum_add_discussion_post. Requires explicit confirmation.',
+    },
+  ],
+  discovery: {
+    mode: 'preset-and-manual',
+    sourceId: 'moodle-directory',
+    note: 'Moodle 目前支持本地预设搜索或通过学校 HTTPS 根网址/子路径（如 https://school.edu/moodle）手动接入；未接入公开在线目录。',
+  },
   readTools: [
     'moodle_get_profile',
     'moodle_list_courses',
@@ -30,6 +76,7 @@ export const moodle = {
   login: {
     cookieNames: /^(MoodleSession[A-Za-z0-9_-]*)$/,
     sessionCookieNames: ['MoodleSession'],
+    sessionCookiePattern: /^MoodleSession[A-Za-z0-9_-]*$/,
     probePath: '/my/',
   },
   probes: { identity: { tool: 'moodle_get_profile' }, courses: { tool: 'moodle_list_courses' } },
@@ -42,6 +89,6 @@ export const moodle = {
     ],
     scope: { maxCourses: 10, announcementsPerCourse: 10, calendarLimit: 50, attachmentsRead: false },
   }),
-  limitations: 'Moodle access depends on institution-enabled Web Service APIs (token mode) or authenticated Moodle AJAX services (cookie session mode). Subpath deployments, custom session cookie prefixes, and disabled webservice functions may require institution-specific verification.',
+  limitations: 'Moodle access depends on institution-enabled Web Service APIs (token mode) or authenticated Moodle AJAX services (cookie session mode). Supports clean HTTPS subpath deployments (e.g. /moodle) and custom MoodleSession* cookie prefixes; disabled webservice functions or custom themes hiding M.cfg may require institution-specific verification. Write tools require explicit profile opt-in (lms profiles writes).',
   loadRuntime: async () => (await import('./runtime.js')).runtime,
 } satisfies PlatformDefinition;

@@ -1,8 +1,12 @@
 import type { PlatformRuntime } from '../types.js';
 
 export const runtime: PlatformRuntime = {
-  configure({ origin }) {
+  configure({ origin, writeMode = 'readonly', maxUploadBytes }) {
     process.env.MOODLE_BASE_URL = origin;
+    process.env.MOODLE_ALLOW_WRITES = writeMode;
+    if (maxUploadBytes !== undefined) {
+      process.env.MOODLE_MAX_UPLOAD_BYTES = String(maxUploadBytes);
+    }
   },
   async validate(context, candidate) {
     if (candidate.kind !== 'token' && candidate.kind !== 'cookie') {
@@ -14,6 +18,7 @@ export const runtime: PlatformRuntime = {
       token: candidate.kind === 'token' ? candidate.value : undefined,
       cookie: candidate.kind === 'cookie' ? candidate.value : undefined,
       userAgent: candidate.userAgent,
+      writeMode: 'readonly',
     });
     const info = await client.getSiteInfo();
     if (!info?.userid) throw new Error('Identity probe failed');

@@ -4,7 +4,7 @@
 
 # lms-cli
 
-**Multi-school Canvas, Blackboard & Moodle CLI and read-only MCP server for Codex, Claude Code, and terminal workflows.**
+**Multi-school Canvas, Blackboard & Moodle CLI and default-read-only MCP server (with opt-in, audited upload & write workflows) for Codex, Claude Code, and terminal workflows.**
 
 [![CI](https://github.com/zs-andy/lms-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/zs-andy/lms-cli/actions/workflows/ci.yml)
 [![Security & CodeQL](https://github.com/zs-andy/lms-cli/actions/workflows/security.yml/badge.svg)](https://github.com/zs-andy/lms-cli/actions/workflows/security.yml)
@@ -12,7 +12,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-22%2B-339933.svg)](package.json)
 
-**English** | [简体中文](README.zh-CN.md) · [Compatibility](docs/COMPATIBILITY.md) · [Roadmap](docs/ROADMAP.md) · [Discussions](https://github.com/zs-andy/lms-cli/discussions)
+**English** | [简体中文](README.zh-CN.md) · [Compatibility](docs/COMPATIBILITY.md) · [Evolution Plan](docs/EVOLUTION.md) · [Roadmap](docs/ROADMAP.md) · [Discussions](https://github.com/zs-andy/lms-cli/discussions)
 
 </div>
 
@@ -24,9 +24,9 @@ Installation, school discovery, profile setup, and updates all happen directly i
 
 ## Highlights
 
-- **Multi-school & multi-platform**: Search official Canvas school directories, use built-in presets, or connect any school by HTTPS URL; isolate credentials, caches, and local todos per profile.
+- **Multi-school & multi-platform**: Search official Canvas school directories, extend the data-driven school catalog (`src/data/schools.json` or `$LMS_HOME/schools.json`), or connect any school by HTTPS URL (including Moodle subpath deployments like `/moodle`).
 - **Agent-ready via MCP**: First-class plugins for **Codex** (`plugins/lms-cli/`) and **Claude Code** (`plugins/lms-cli-claude/`), plus standard `lms mcp` stdio support for any MCP client.
-- **Strictly read-only by design**: Explicit tool allowlist and JSON Schema validation — never submits assignments, starts exams, sends messages, or mutates LMS data.
+- **Read-only by default, opt-in tiered writes**: Every profile starts strictly `readonly`. Opt in locally per profile (`lms profiles writes <id> --mode draft|standard --yes`) to unlock audited file uploads, drafts, assignment submissions, and discussion replies with `--dry-run` SHA-256 preflight and mandatory `--confirm` / `confirm: true`. Quizzes, exams, and raw HTTP remain permanently disabled. See [docs/EVOLUTION.md](docs/EVOLUTION.md).
 - **Local-first security**: Sessions and local todos are encrypted on disk with keys managed by your OS keychain (`@napi-rs/keyring`); SHA-256 verified standalone releases with resumable updates.
 - **Deadline tracking & ICS export**: Track schedule/deadline changes spotted in announcements and export local todos to `.ics` calendars.
 

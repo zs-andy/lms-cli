@@ -26,6 +26,45 @@ type Credentials = {
 
 let cached: Credentials | null = null;
 
+/** Reset cached credentials (used in unit tests when env vars change). */
+export function resetCanvasCredentialCache(): void {
+  cached = null;
+}
+
+export type CanvasWriteTier = 'draft' | 'standard';
+
+/** Defense-in-depth worker gate: refuse mutating HTTP requests unless explicitly enabled by profile policy. */
+export function assertCanvasWrites(requiredTier: CanvasWriteTier): void {
+  const mode = (process.env.CANVAS_ALLOW_WRITES ?? 'readonly').trim().toLowerCase();
+  if (!mode || mode === '0' || mode === 'false' || mode === 'readonly') {
+    throw new Error('WRITES_DISABLED: Canvas remote writes are disabled for this profile.');
+  }
+  if (requiredTier === 'standard' && mode === 'draft') {
+    throw new Error('WRITES_DISABLED: This Canvas write requires standard write permission (profile is in draft mode).');
+  }
+  if (mode !== 'draft' && mode !== 'standard' && mode !== '1' && mode !== 'true') {
+    throw new Error('WRITES_DISABLED: Unknown CANVAS_ALLOW_WRITES setting.');
+  }
+}
+
+/** Extract URL-decoded _csrf_token from a Canvas session Cookie header for mutating requests. */
+export function extractCanvasCsrfToken(cookieHeader: string): string | undefined {
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const name = part.slice(0, idx).trim();
+    if (name !== '_csrf_token') continue;
+    const raw = part.slice(idx + 1).trim();
+    if (!raw) return undefined;
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return raw;
+    }
+  }
+  return undefined;
+}
+
 /** Read one secret from the macOS Keychain; undefined when absent or unavailable. */
 function keychainGet(account: string): string | undefined {
   if (process.platform !== "darwin" || process.env.CANVAS_NO_KEYCHAIN) return undefined;
@@ -259,4 +298,113 @@ export async function canvasGetPaginated(
   }
 
   return { items, truncated };
+}
+
+function writeAuthHeaders(): Record<string, string> {
+  const headers = authHeaders();
+  const c = credentials();
+  if (!c.token && c.cookie) {
+    const csrf = extractCanvasCsrfToken(c.cookie);
+    if (csrf) headers['X-CSRF-Token'] = csrf;
+  }
+  return headers;
+}
+
+async function parseCanvasResponse(res: Response, pathname: string): Promise<any> {
+  if (res.status >= 300 && res.status < 400) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error(
+      `AUTH_REQUIRED: Canvas redirected the request (${res.status}) — your session has expired.`,
+    );
+  }
+  if (!res.ok) {
+    let detail = "";
+    try {
+      detail = (await res.text()).slice(0, 500);
+    } catch {
+      /* ignore */
+    }
+    throw new Error(`Canvas API ${res.status} ${res.statusText} for ${pathname}. ${detail}`.trim());
+  }
+  const raw = await res.text();
+  const clean = raw.replace(/^while\(1\);/, "");
+  try {
+    return JSON.parse(clean);
+  } catch {
+    throw new Error(`AUTH_REQUIRED: Canvas returned non-JSON for ${pathname}.`);
+  }
+}
+
+/** POST form-encoded parameters to a same-origin Canvas API endpoint under the write gate. */
+export async function canvasPostForm(
+  path: string,
+  form: URLSearchParams,
+  tier: CanvasWriteTier,
+  timeoutMs = 30_000,
+): Promise<any> {
+  assertCanvasWrites(tier);
+  const url = buildUrl(path);
+  const origin = new URL(baseUrl());
+  if (url.protocol !== "https:" || url.origin !== origin.origin || url.username || url.password) {
+    throw new Error("Refusing a Canvas API URL outside the configured HTTPS origin");
+  }
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      ...writeAuthHeaders(),
+      Accept: "application/json",
+      "Content-Type": "application/x-www-form-urlencoded",
+    },
+    body: form.toString(),
+    redirect: "manual",
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  return parseCanvasResponse(res, url.pathname);
+}
+
+/** POST JSON to a same-origin Canvas API endpoint under the write gate. */
+export async function canvasPostJson(
+  path: string,
+  payload: Record<string, unknown>,
+  tier: CanvasWriteTier,
+  timeoutMs = 30_000,
+): Promise<any> {
+  assertCanvasWrites(tier);
+  const url = buildUrl(path);
+  const origin = new URL(baseUrl());
+  if (url.protocol !== "https:" || url.origin !== origin.origin || url.username || url.password) {
+    throw new Error("Refusing a Canvas API URL outside the configured HTTPS origin");
+  }
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      ...writeAuthHeaders(),
+      Accept: "application/json",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(payload),
+    redirect: "manual",
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  return parseCanvasResponse(res, url.pathname);
+}
+
+/** Confirm a Canvas Step-3 upload redirect URL, strictly bounded to the configured Canvas HTTPS origin. */
+export async function canvasConfirmUploadRedirect(locationUrl: string, timeoutMs = 30_000): Promise<any> {
+  assertCanvasWrites('draft');
+  const origin = new URL(baseUrl());
+  const url = new URL(locationUrl, origin);
+  if (url.protocol !== "https:" || url.origin !== origin.origin || url.username || url.password) {
+    throw new Error("UPLOAD_FAILED: Refusing Canvas upload confirmation redirect outside the configured HTTPS origin.");
+  }
+  const res = await fetch(url, {
+    method: "GET",
+    headers: {
+      ...authHeaders(),
+      Accept: "application/json",
+    },
+    redirect: "manual",
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  return parseCanvasResponse(res, url.pathname);
 }

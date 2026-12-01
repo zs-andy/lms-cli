@@ -14,11 +14,13 @@ export async function serializeSession(session: Session): Promise<string> {
 }
 
 export const runtime: PlatformRuntime = {
-  configure({ origin, stateHome, profileId }) {
+  configure({ origin, stateHome, profileId, writeMode = 'readonly' }) {
     process.env.BLACKBOARD_URL = origin;
     process.env.BLACKBOARD_MCP_HOME = join(stateHome, `runtime-${profileId}`);
     process.env.BLACKBOARD_MCP_DOWNLOAD_DIR = join(stateHome, 'downloads', profileId);
-    process.env.BLACKBOARD_MCP_ALLOW_WRITES = '0';
+    // Worker-level defense in depth: only unlock Blackboard writes when the profile opted in.
+    // Quiz tools and raw HTTP remain excluded by the lms-cli platform registry.
+    process.env.BLACKBOARD_MCP_ALLOW_WRITES = writeMode === 'readonly' ? '0' : '1';
     process.env.BLACKBOARD_MCP_LOG_LEVEL = 'error';
     process.env.BLACKBOARD_MCP_MAX_DOWNLOAD_BYTES = String(30 * 1024 * 1024);
   },

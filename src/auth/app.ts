@@ -1,6 +1,8 @@
 import { app, BrowserWindow, ipcMain, session, type WebContents, type IpcMainEvent, type IpcMainInvokeEvent, type Session as ElectronSession } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { getProfile, loadConfig, Platform, platforms, type Profile, type Platform as PlatformType } from '../config.js';
+import { getPlatform } from '../platforms/registry.js';
+import { matchesBaseUrl, probeUrlFor } from '../url.js';
 import { cookieHeader, allowedNavigation } from './cookies.js';
 import { validateInWorker } from './validate.js';
 import { authorizationHTML } from './ui.js';
@@ -96,8 +98,9 @@ async function authorize(p: Profile, platform: PlatformType, ephemeral: Electron
     const check = async () => {
       if (done || validating || signal.aborted || contents.isDestroyed() || contents.isLoadingMainFrame()) return;
       const url = contents.getURL();
-      if (!allowedNavigation(url) || new URL(url).origin !== p[platform]) return;
-      const header = cookieHeader(platform, p[platform]!, await ephemeral.cookies.get({ url: p[platform]! }));
+      if (!allowedNavigation(url) || !matchesBaseUrl(url, p[platform]!)) return;
+      const probeUrl = probeUrlFor(p[platform]!, getPlatform(platform).login.probePath);
+      const header = cookieHeader(platform, p[platform]!, await ephemeral.cookies.get({ url: probeUrl }));
       if (!header || (header === lastHeader && Date.now() - lastProbe < 12000)) return;
       lastHeader = header; lastProbe = Date.now(); validating = true;
       try {
@@ -120,7 +123,7 @@ async function authorize(p: Profile, platform: PlatformType, ephemeral: Electron
         // A guest-session probe can finish after the browser has reached SSO.
         // Do not turn this expected pre-login state into a spurious error.
         if (!done && !contents.isDestroyed() && !contents.isLoadingMainFrame() &&
-            new URL(contents.getURL()).origin === p[platform]) {
+            matchesBaseUrl(contents.getURL(), p[platform]!)) {
           message = '等待学校完成登录验证…'; await push();
         }
       }

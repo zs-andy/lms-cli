@@ -59,6 +59,42 @@ for (const rel of ['.agents/plugins/marketplace.json', '.claude-plugin/marketpla
   }
 }
 
+// 2b. Bundled school catalog schema check (src/data/schools.json)
+const schoolCatalog = readJson('src/data/schools.json');
+if (!schoolCatalog || schoolCatalog.version !== 1 || !Array.isArray(schoolCatalog.schools) || schoolCatalog.schools.length === 0) {
+  fail('src/data/schools.json: expected { version: 1, schools: [...] } with at least one school entry');
+} else {
+  const seenSchoolIds = new Set();
+  for (const entry of schoolCatalog.schools) {
+    if (!entry || typeof entry !== 'object') {
+      fail('src/data/schools.json: invalid school entry');
+      continue;
+    }
+    if (typeof entry.id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(entry.id) || seenSchoolIds.has(entry.id)) {
+      fail(`src/data/schools.json: invalid or duplicate school id "${entry.id}"`);
+    } else {
+      seenSchoolIds.add(entry.id);
+    }
+    if (typeof entry.label !== 'string' || !entry.label.trim()) {
+      fail(`src/data/schools.json (${entry.id}): label is required`);
+    }
+    try {
+      new Intl.DateTimeFormat('en', { timeZone: entry.timezone });
+    } catch {
+      fail(`src/data/schools.json (${entry.id}): invalid IANA timezone "${entry.timezone}"`);
+    }
+    const platformEntries = entry.platforms && typeof entry.platforms === 'object' ? Object.entries(entry.platforms) : [];
+    if (!platformEntries.length) {
+      fail(`src/data/schools.json (${entry.id}): at least one platform URL is required`);
+    }
+    for (const [platform, rawUrl] of platformEntries) {
+      if (typeof rawUrl !== 'string' || !rawUrl.startsWith('https://')) {
+        fail(`src/data/schools.json (${entry.id}.${platform}): URL must use https://`);
+      }
+    }
+  }
+}
+
 // 3. Relative Markdown links
 function collectMarkdown(dir, results = []) {
   for (const name of readdirSync(dir)) {

@@ -1,4 +1,4 @@
-import { addProfile, getProfile, initProfile, loadConfig, Origin, platforms, presets, type Profile } from './config.js';
+import { addProfile, getProfile, initProfile, listPresets, loadConfig, platformUrlSchema, platforms, type Profile } from './config.js';
 import { platformDefinitions } from './platforms/registry.js';
 import { finishLogin, startLogin } from './auth/launch.js';
 import { withBackend } from './backend.js';
@@ -30,17 +30,27 @@ export async function chooseProfile(options: SetupOptions, ask = question, appro
     if (selected) options = { ...options, ...selected.platforms, label: options.label || selected.name, timezone: options.timezone || selected.timezone };
   }
   if (preset && preset !== 'custom') {
-    const p = presets.find(p => p.name === preset)?.profile;
+    const p = (await listPresets()).find(item => item.name === preset)?.profile;
     if (!p) throw new LmsError('BAD_INPUT', '未知预设。运行 lms presets 查看可选学校。');
     if (!options.yes && !await approve(`连接 ${p.label}，${platforms(p).map(k => p[k]).join('、')}，时区 ${p.timezone}？`)) throw new LmsError('CANCELLED', '已取消；没有保存学校配置。');
     return initProfile({ preset });
   }
   const fields: Partial<Profile> = {};
-  for (const { id, label } of platformDefinitions) {
-    const value = options[id] ?? (platformDefinitions.some(p => options[p.id]) ? '' : await ask(`${label} HTTPS 根网址（不用则留空）`));
+  for (const { id, label, supportsSubpath } of platformDefinitions) {
+    const promptText = supportsSubpath
+      ? `${label} HTTPS 根网址（支持子路径如 https://school.edu/moodle；不用则留空）`
+      : `${label} HTTPS 根网址（不用则留空）`;
+    const value = options[id] ?? (platformDefinitions.some(p => options[p.id]) ? '' : await ask(promptText));
     if (value) {
-      const parsed = Origin.safeParse(value.trim());
-      if (!parsed.success) throw new LmsError('BAD_INPUT', `${label} 请使用 HTTPS 根网址，不含 /login、课程路径或账号参数。`);
+      const parsed = platformUrlSchema(Boolean(supportsSubpath)).safeParse(value.trim());
+      if (!parsed.success) {
+        throw new LmsError(
+          'BAD_INPUT',
+          supportsSubpath
+            ? `${label} 请使用 HTTPS 根网址或干净的子路径前缀（如 https://school.edu/moodle），不含 /login、课程路径或账号参数。`
+            : `${label} 请使用 HTTPS 根网址，不含 /login、课程路径或账号参数。`,
+        );
+      }
       fields[id] = parsed.data;
     }
   }

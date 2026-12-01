@@ -20,8 +20,8 @@ lms schools search "理大" --offline
 ```
 
 - Canvas 在线结果来自[官方学校目录](https://developerdocs.instructure.com/services/canvas/resources/account_domain_lookups)，支持名称与域名匹配；覆盖范围和结果数量由目录决定。
-- 本地预设随 CLI 分发，可离线搜索。PolyU 预设包含两个平台地址和 `Asia/Hong_Kong` 时区，支持 `polyu`、`理大`、简体及繁体中文名称。
-- Blackboard 与 Moodle 当前未接入公开在线目录。Blackboard 可搜索本地预设，或直接输入学校公布的平台地址；Moodle 请直接输入学校公布的 HTTPS 根地址（`--moodle`）。
+- 内置学校预设统一维护在数据化目录 [src/data/schools.json](../src/data/schools.json) 中，可离线搜索名称、多语言别名与地区；此外支持在 `$LMS_HOME/schools.json`（或环境变量 `LMS_SCHOOLS_FILE`）放置同结构本地学校目录，方便高校社团或团队分发本校配置。
+- Blackboard 与 Moodle 当前未接入公开在线目录。Blackboard 可搜索预设或直接输入 HTTPS 根地址；Moodle 支持 HTTPS 根地址与干净的部署子路径（如 `https://school.edu/moodle`）。
 - 同一域名的多个登录入口合并为一个站点，具体身份服务由学校登录页面选择。
 
 在线搜索只向 Canvas 发送搜索词，不发送账号或凭据。`--offline` 跳过在线目录；网络故障会显示来源不可用，可重试或手动接入。中文与简称能否匹配取决于目录内容，可尝试英文全称或平台域名。目录匹配不检查个人权限，也不会自动打开结果中的网址。

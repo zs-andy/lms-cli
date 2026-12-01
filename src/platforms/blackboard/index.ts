@@ -3,8 +3,37 @@ import type { PlatformDefinition } from '../types.js';
 export const blackboard = {
   id: 'blackboard' as const,
   label: 'Blackboard',
+  authModes: ['cookie'] as const,
+  supportsSubpath: false,
   environmentPrefixes: ['BLACKBOARD_'],
   localFileTools: ['bb_download_file'],
+  download: {
+    tool: 'bb_download_file',
+    note: 'Pass Blackboard courseId, contentId (optional source_file substring), and an absolute directory.',
+  },
+  writeTools: [
+    {
+      name: 'bb_save_draft',
+      tier: 'draft',
+      category: 'draft',
+      reversible: true,
+      requiresConfirm: false,
+      description: 'Save text onto a Blackboard assignment as a private draft (invisible to instructors).',
+    },
+    {
+      name: 'bb_submit_assignment',
+      tier: 'submit',
+      category: 'submit',
+      reversible: false,
+      requiresConfirm: true,
+      description: 'Submit text to a Blackboard assignment for grading (text only; file attachment upload awaits HAR verification). Requires explicit confirmation.',
+    },
+  ],
+  discovery: {
+    mode: 'preset-and-manual',
+    sourceId: 'blackboard-directory',
+    note: 'Blackboard 目前提供本地预设搜索和手动网址接入；未接入公开在线目录。',
+  },
   readTools: [
     'bb_whoami',
     'bb_session_status',
@@ -62,6 +91,6 @@ export const blackboard = {
     scope: { announcementsPerCourse: 20, maxCourses: 15, attachmentsRead: false },
     legacyScope: { blackboardAnnouncementsPerCourse: 20, blackboardMaxCourses: 15 },
   }),
-  limitations: 'Blackboard depends on Learn Ultra internal APIs, which may vary or change between institutions and versions.',
+  limitations: 'Blackboard depends on Learn Ultra internal APIs, which may vary or change between institutions and versions. Reviewed writes currently cover text drafts/submissions only (quizzes and raw HTTP remain disabled; binary attachment upload awaits live HAR verification).',
   loadRuntime: async () => (await import('./runtime.js')).runtime,
 } satisfies PlatformDefinition;

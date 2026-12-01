@@ -11,10 +11,10 @@
 | 需求 | 应修改的位置 |
 | --- | --- |
 | 同一个 LMS 的另一所学校/另一个账号 | 通过 `lms init` / `lms profiles add` 添加配置；无需源码改动 |
-| 添加方便使用的学校网址预设 | `src/config.ts` 的预设与兼容说明 |
+| 添加方便使用的学校网址预设 | 编辑数据化目录 `src/data/schools.json` 并补充兼容说明（本地私有目录可放 `$LMS_HOME/schools.json`） |
 | 包装一个新的 LMS 上游 MCP | 本文的平台模块与注册表 |
-| 为现有平台开放一个工具 | 先审查上游实现，再修改该平台的 `readTools` 并补测试 |
-| OAuth、远程 MCP、任意命令加载、写操作 | 先设计讨论；不属于现有模板自动支持的范围 |
+| 为现有平台开放只读或写工具 | 先审查上游实现与凭据/确认边界，再修改该平台的 `readTools` / `localFileTools` / `writeTools` 并补测试 |
+| OAuth2 PKCE、远程 MCP、任意命令加载 | 先阅读 [EVOLUTION.md](EVOLUTION.md) 并发起设计讨论；不属于当前模板直接覆盖的范围 |
 
 ## 1. 审查并固定上游
 
@@ -39,11 +39,16 @@ cp -R src/platforms/_template src/platforms/example
 | 字段 | 要求 |
 | --- | --- |
 | `id` / `label` | 稳定机器 ID / 面向用户的名称 |
+| `authModes` | 支持的认证模式列表（`'cookie'`、`'token'`），CLI `auth token` 自动按此派发 |
+| `supportsSubpath` | 是否支持干净的 HTTPS 子路径部署（如 `https://school.edu/moodle`），默认 `false` |
 | `environmentPrefixes` | 上游读取的全部环境命名空间；worker 清除所有已注册平台的残留环境 |
-| `readTools` | 逐项审核的精确工具名；不允许通配、前缀放行 |
+| `readTools` | 逐项审核的精确只读工具名；不允许通配、前缀放行 |
+| `localFileTools` / `download` | 可选：本地文件下载工具与声明式下载能力（严禁通过只读 `lms_call` 暴露） |
+| `writeTools` | 可选：逐项审核的写工具清单（声明 `tier`: `draft`/`submit`/`communicate`、`reversible`、`requiresConfirm`；`submit`/`communicate` 必须 `requiresConfirm: true`；严禁包含测验或原始 HTTP） |
+| `discovery` | 可选：学校目录发现模式（`online-directory` 或 `preset-and-manual`）与说明 |
 | `aliases` | CLI 资源别名到 `readTools` 的映射，例如 `courses` |
 | `courseArgument` | `--course` 对应的上游参数名及数字/字符串类型 |
-| `login` | 精确 Cookie 名称规则、会话 Cookie、验证 API 路径；不含 IdP Cookie |
+| `login` | 精确 Cookie 名称规则、会话 Cookie、`sessionCookiePattern`（可选前缀正则）、验证 API 路径；不含 IdP Cookie |
 | `probes` | 无需参数或带固定安全参数的身份、课程列表只读调用 |
 | `overview` | 可选的有界概览计划；必须包含可靠覆盖范围，不支持就省略 |
 | `limitations` | 接口版本、认证与功能限制；不能只写“兼容” |

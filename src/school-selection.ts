@@ -1,4 +1,5 @@
 import { searchSchools, type SchoolMatch, type SchoolSearchOptions } from './schools.js';
+import { getPlatform } from './platforms/registry.js';
 import { question } from './terminal.js';
 import { LmsError } from './errors.js';
 
@@ -9,7 +10,8 @@ export async function selectSchool(
   search = searchSchools,
   print = (message: string) => { process.stderr.write(`${message}\n`); },
 ): Promise<SchoolMatch | undefined> {
-  print(options.offline || options.platform === 'blackboard' ? '仅搜索本地学校预设。' : '联网搜索会将学校名称或域名发送给 Canvas 官方目录，不发送账号或凭据。');
+  const localOnly = options.offline || (options.platform ? getPlatform(options.platform).discovery?.mode !== 'online-directory' : false);
+  print(localOnly ? '仅搜索本地学校预设。' : '联网搜索会将学校名称或域名发送给 Canvas 官方目录，不发送账号或凭据。');
   let query = initialQuery;
   for (;;) {
     query ??= await ask('学校名称或域名（留空手动填写网址，q 取消）');
@@ -24,7 +26,10 @@ export async function selectSchool(
     for (const source of result.sources) if (source.status !== 'ok') print(source.message);
     if (!result.matches.length) print('当前来源没有返回匹配项，可更换关键词或手动填写学校网址。');
     else {
-      result.matches.forEach((match, index) => print(`${index + 1}. ${match.name} [${match.source === 'preset' ? '本地预设' : 'Canvas 官方目录'}]\n   ${Object.entries(match.platforms).map(([platform, origin]) => `${platform}: ${origin}`).join(' · ')}`));
+      result.matches.forEach((match, index) => {
+        const sourceLabel = match.source === 'preset' ? '本地预设' : match.source === 'custom-catalog' ? '本地自定义目录' : 'Canvas 官方目录';
+        print(`${index + 1}. ${match.name} [${sourceLabel}]\n   ${Object.entries(match.platforms).map(([platform, origin]) => `${platform}: ${origin}`).join(' · ')}`);
+      });
       print(result.note);
     }
     for (;;) {

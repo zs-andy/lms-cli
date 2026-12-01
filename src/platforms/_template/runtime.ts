@@ -8,7 +8,8 @@ const incomplete = (): never => {
 /** Compiled for interface drift detection; deliberately nonfunctional and unregistered. */
 export const runtime: PlatformRuntime = {
   configure(_context) {
-    // Pin origin, disable writes/debug logging, disable upstream plaintext credential stores.
+    // Pin context.origin (and optional subpath), propagate context.writeMode ('readonly' by default)
+    // and context.maxUploadBytes into the upstream worker gate, and disable upstream plaintext stores.
     incomplete();
   },
   async validate(_context, _candidate) {

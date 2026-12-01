@@ -1,14 +1,15 @@
 import { isIP } from 'node:net';
-import { presets, type Platform } from './config.js';
+import { listPresets, stateHome, type Platform } from './config.js';
 import { LmsError } from './errors.js';
-import { platformIds } from './platforms/registry.js';
+import { platformDefinitions, platformIds } from './platforms/registry.js';
+import { loadCustomSchoolCatalog } from './school-catalog.js';
 
 export const CANVAS_DIRECTORY = 'https://canvas.instructure.com/api/v1/accounts/search';
 const unsafeText = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/;
 const MAX_BYTES = 256 * 1024;
 export type SchoolMatch = {
-  id: string; name: string; source: 'preset' | 'canvas-directory';
-  platforms: Partial<Record<Platform, string>>; timezone?: string;
+  id: string; name: string; source: 'preset' | 'custom-catalog' | 'canvas-directory';
+  platforms: Partial<Record<Platform, string>>; timezone?: string; region?: string; authHint?: string;
 };
 export type SchoolSearchOptions = { platform?: Platform; offline?: boolean };
 export type SchoolSearchResult = {
@@ -57,42 +58,71 @@ export async function searchSchools(input: string, options: SchoolSearchOptions 
   if (options.platform && !platformIds.includes(options.platform)) throw new LmsError('BAD_INPUT', `学校搜索支持 ${platformIds.join('、')}。`);
   const needle = query.toLocaleLowerCase();
   const matches: SchoolMatch[] = [];
-  for (const preset of presets) {
-    const aliases = preset.name === 'polyu' ? ['香港理工大学', '香港理工大學', '理大'] : [];
+  const allPresets = await listPresets();
+  for (const preset of allPresets) {
     const { label, timezone } = preset.profile;
-    const origins = Object.fromEntries(Object.entries(preset.profile).filter(([key]) => (platformIds as readonly string[]).includes(key) && (!options.platform || key === options.platform))) as SchoolMatch['platforms'];
-    if (Object.keys(origins).length && [preset.name, label, ...aliases, ...Object.values(origins)].some(value => value.toLocaleLowerCase().includes(needle))) {
-      matches.push({ id: `preset:${preset.name}`, name: label, source: 'preset', platforms: origins, timezone });
+    const origins = Object.fromEntries(
+      Object.entries(preset.profile).filter(([key, value]) => typeof value === 'string' && (platformIds as readonly string[]).includes(key) && (!options.platform || key === options.platform)),
+    ) as SchoolMatch['platforms'];
+    const haystack = [preset.name, label, ...preset.aliases, ...(preset.region ? [preset.region] : []), ...Object.values(origins)];
+    if (Object.keys(origins).length && haystack.some(value => value.toLocaleLowerCase().includes(needle))) {
+      matches.push({
+        id: `${preset.source === 'custom-catalog' ? 'custom' : 'preset'}:${preset.name}`,
+        name: label,
+        source: preset.source === 'custom-catalog' ? 'custom-catalog' : 'preset',
+        platforms: origins,
+        timezone,
+        ...(preset.region ? { region: preset.region } : {}),
+        ...(preset.authHint ? { authHint: preset.authHint } : {}),
+      });
     }
   }
-  const sources: SchoolSearchResult['sources'] = [{ source: 'preset', status: 'ok', message: '随 CLI 分发的学校配置。' }];
-  if (!options.platform || options.platform === 'blackboard') sources.push({ source: 'blackboard-directory', status: 'unsupported', message: 'Blackboard 目前提供本地预设搜索和手动网址接入；未接入公开在线目录。' });
-  if (!options.platform || options.platform === 'moodle') sources.push({ source: 'moodle-directory', status: 'unsupported', message: 'Moodle 目前支持通过学校 HTTPS 根网址手动接入；未接入公开在线目录。' });
-  if (!options.platform || options.platform === 'canvas') {
-    if (options.offline) sources.push({ source: 'canvas-directory', status: 'offline', message: '已关闭联网搜索，仅显示本地预设。' });
-    else {
-      try {
-        const url = new URL(CANVAS_DIRECTORY);
-        url.searchParams.set(directoryOrigin(query) ? 'domain' : 'name', query);
-        // Never attach saved school credentials, follow redirects, or probe returned domains.
-        const response = await fetcher(url, { redirect: 'error', credentials: 'omit', signal: AbortSignal.timeout(5000), headers: { Accept: 'application/json', 'User-Agent': 'lms-cli-school-search' } });
-        const data = await readDirectory(response);
-        if (!Array.isArray(data)) throw new Error('Invalid directory response');
-        const seen = new Set<string>();
-        for (const row of data.slice(0, 100)) {
-          if (!row || typeof row !== 'object' || typeof row.name !== 'string' || unsafeText.test(row.name)) continue;
-          const name = row.name.trim(); const origin = directoryOrigin(row.domain);
-          if (!name || name.length > 100 || !origin || seen.has(origin)) continue;
-          seen.add(origin);
-          // A domain can have several SSO providers; the school login page selects the provider.
-          matches.push({ id: `canvas:${new URL(origin).hostname}`, name, source: 'canvas-directory', platforms: { canvas: origin } });
-          if (seen.size >= 20) break;
+
+  const sources: SchoolSearchResult['sources'] = [{ source: 'preset', status: 'ok', message: '随 CLI 分发的数据化学校配置（src/data/schools.json）。' }];
+  const customStatus = await loadCustomSchoolCatalog(stateHome());
+  if (customStatus.status === 'ok') {
+    sources.push({ source: 'custom-catalog', status: 'ok', message: customStatus.message });
+  } else if (customStatus.status === 'invalid') {
+    sources.push({ source: 'custom-catalog', status: 'unavailable', message: customStatus.message });
+  }
+
+  const targetPlatforms = options.platform
+    ? platformDefinitions.filter(p => p.id === options.platform)
+    : platformDefinitions;
+
+  for (const def of targetPlatforms) {
+    if (def.discovery?.mode === 'online-directory' && def.id === 'canvas') {
+      if (options.offline) {
+        sources.push({ source: def.discovery.sourceId, status: 'offline', message: '已关闭联网搜索，仅显示本地预设。' });
+      } else {
+        try {
+          const url = new URL(CANVAS_DIRECTORY);
+          url.searchParams.set(directoryOrigin(query) ? 'domain' : 'name', query);
+          // Never attach saved school credentials, follow redirects, or probe returned domains.
+          const response = await fetcher(url, { redirect: 'error', credentials: 'omit', signal: AbortSignal.timeout(5000), headers: { Accept: 'application/json', 'User-Agent': 'lms-cli-school-search' } });
+          const data = await readDirectory(response);
+          if (!Array.isArray(data)) throw new Error('Invalid directory response');
+          const seen = new Set<string>();
+          for (const row of data.slice(0, 100)) {
+            if (!row || typeof row !== 'object' || typeof row.name !== 'string' || unsafeText.test(row.name)) continue;
+            const name = row.name.trim(); const origin = directoryOrigin(row.domain);
+            if (!name || name.length > 100 || !origin || seen.has(origin)) continue;
+            seen.add(origin);
+            // A domain can have several SSO providers; the school login page selects the provider.
+            matches.push({ id: `canvas:${new URL(origin).hostname}`, name, source: 'canvas-directory', platforms: { canvas: origin } });
+            if (seen.size >= 20) break;
+          }
+          sources.push({ source: def.discovery.sourceId, status: 'ok', message: def.discovery.note });
+        } catch {
+          sources.push({ source: def.discovery.sourceId, status: 'unavailable', message: 'Canvas 在线目录暂时不可用；可重试、选择本地预设或手动输入学校网址。' });
         }
-        sources.push({ source: 'canvas-directory', status: 'ok', message: 'Canvas 官方学校目录；结果数量由目录限制，可缩小关键词或改用域名搜索。' });
-      } catch {
-        sources.push({ source: 'canvas-directory', status: 'unavailable', message: 'Canvas 在线目录暂时不可用；可重试、选择本地预设或手动输入学校网址。' });
       }
+    } else {
+      const sourceId = def.discovery?.sourceId ?? `${def.id}-directory`;
+      const note = def.discovery?.note ?? `${def.label} 目前提供本地预设搜索和手动网址接入；未接入公开在线目录。`;
+      sources.push({ source: sourceId, status: 'unsupported', message: note });
     }
   }
+
   return { ok: true, query, matches, sources, partial: sources.some(s => s.status !== 'ok'), note: '搜索结果用于发现学校网址，不代表兼容性验证。保存前请核对学校和域名；授权后运行连接检查。同一站点的登录方式由学校页面选择。' };
 }

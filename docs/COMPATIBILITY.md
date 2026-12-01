@@ -16,14 +16,14 @@
 
 ## Moodle 适配器部署要求与实测范围 / Moodle Deployment Requirements
 
-Moodle 现已作为内置只读平台适配器接入（`--moodle https://<host>`），支持以下两种凭据模式：
+Moodle 现已作为内置平台适配器接入（`--moodle https://<host>` 或干净的子路径如 `--moodle https://<host>/moodle`），支持以下两种凭据模式：
 
-- **浏览器会话模式（`lms auth login --platform moodle`）**：在隔离授权窗口完成学校登录（含 SSO/MFA），采集限定在学校 HTTPS 根域名的 `MoodleSession` Cookie，经 `/my/` 内存解析 `sesskey` 后调用受审核的只读 `/lib/ajax/service.php` 接口。
-- **机构允许的 Web Service 令牌模式（`lms auth token --platform moodle --stdin`）**：经标准输入私密导入学校允许的 Moodle Web Service Token，通过 POST 正文（不放入 URL 查询串）调用受审核的只读 `/webservice/rest/server.php` 函数。
+- **浏览器会话模式（`lms auth login --platform moodle`）**：在隔离授权窗口完成学校登录（含 SSO/MFA），采集限定在学校 HTTPS 根域名/子路径的 `MoodleSession*` Cookie（兼容高校自定义 `$CFG->sessioncookie` 前缀），经 `/my/` 内存解析 `sesskey` 后调用受审核的 `/lib/ajax/service.php` 接口。
+- **机构允许的 Web Service 令牌模式（`lms auth token --platform moodle --stdin`）**：经标准输入私密导入学校允许的 Moodle Web Service Token，通过 POST 正文（不放入 URL 查询串）调用受审核的 `/webservice/rest/server.php` 函数、下载文件与上传草稿。
 
 **当前实测范围与已知限制（诚实声明）**：
-- 自动测试套件已离线验证工具白名单、同源/HTTPS 边界、Cookie 隔离、令牌正文传递、HTTP 200 异常封包与 MCP 握手；**尚未在真实高校 Moodle 站点完成实机验收**（欢迎社区提交真实学校实测报告）。
-- 要求 Moodle 部署在 HTTPS 根域名（不支持子路径如 `https://school.edu/moodle`）；站点需启用标准 Moodle Web Services 或核心只读 AJAX 接口，自定义会话 Cookie 前缀或隐藏 `M.cfg` 的主题可能需要进一步适配。
+- 自动测试套件已离线验证工具白名单、同源/子路径 HTTPS 边界、自定义 `MoodleSession*` Cookie 隔离、令牌正文传递、原文件流式下载、草稿区上传、作业草稿/提交、论坛回复、HTTP 200 异常封包与 MCP 握手；**尚未在真实高校 Moodle 站点完成实机验收**（欢迎社区提交真实学校实测报告）。
+- 支持干净的 1–3 段 HTTPS 子路径部署（如 `https://school.edu/moodle`）；站点需启用标准 Moodle Web Services 或核心 AJAX 接口，隐藏 `M.cfg` 的定制主题可能需要进一步适配。写操作默认关闭，需通过 `lms profiles writes <id> --mode draft|standard --yes` 显式开启。
 
 ## 如何提交你的学校？ / Add Your School
 

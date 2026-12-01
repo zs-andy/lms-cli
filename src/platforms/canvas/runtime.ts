@@ -1,9 +1,13 @@
 import type { PlatformRuntime } from '../types.js';
 
 export const runtime: PlatformRuntime = {
-  configure({ origin }) {
+  configure({ origin, writeMode = 'readonly', maxUploadBytes }) {
     process.env.CANVAS_BASE_URL = origin;
     process.env.CANVAS_NO_KEYCHAIN = '1';
+    process.env.CANVAS_ALLOW_WRITES = writeMode;
+    if (maxUploadBytes !== undefined) {
+      process.env.CANVAS_MAX_UPLOAD_BYTES = String(maxUploadBytes);
+    }
   },
   async validate(context, candidate) {
     await runtime.install(context, { ...candidate, validatedAt: '' }, async () => {});

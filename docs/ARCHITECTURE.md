@@ -68,7 +68,11 @@ vendor/<id>/ 或固定版本依赖 → 学校 HTTPS API
 
 ## 权限与失败语义
 
-Backend 同时检查“工具被允许”和“工具属于所连接的平台”。上游新增工具不会自动公开。调用参数由上游 JSON Schema 验证；未知参数拒绝发送。平台 HTTP 层仍需独立禁用写操作，并防止分页/重定向跨域携带凭据。
+Backend 同时检查“工具被允许”和“工具属于所连接的平台”。上游新增工具不会自动公开。调用参数由上游 JSON Schema 验证；未知参数拒绝发送。平台 HTTP 层仍需独立执行写权限门控（`*_ALLOW_WRITES`），并防止分页/重定向/上传跨域携带凭据。
+
+- **只读与写通道硬隔离**：`registry.ts` 将 `readTools` / `localFileTools` 放入 `byTool`，将 `writeTools` 单独放入 `byWriteTool`。`lms_call`、`lms_batch`、`lms call`、`lms <platform> <resource>` 永远只路由 `byTool`，无法触发任何远程写操作。
+- **分级写策略（默认 `readonly`）**：每个 profile 可通过本机 CLI `lms profiles writes <id> --mode readonly|draft|standard --yes` 开启写权限（MCP `lms_profile_add` 无法设置 `writes`）。`draft` 仅允许私有文件上传与草稿保存；`standard` 允许草稿 + 正式作业提交 + 讨论回复，且 `submit` / `communicate` 工具在注册表层强制要求 `requiresConfirm: true`。测验/考试与原始 HTTP 工具始终不纳入 `writeTools`。
+- **Worker 与审计隔离**：Worker 连接键包含 `(profileId, platform, url, writeMode, maxUploadBytes)`；写调用不缓存、不合并并发请求，执行前自动校验本地文件体积与 SHA-256，并在 `$LMS_HOME/audit.jsonl`（权限 `0600`）写入脱敏回执（不记录凭据或提交正文）。
 
 公开 `lms_batch` 仍只接受 1–8 次调用、最多 3 个并发。内部概览每个平台最多 8 次调用，合并后仍最多 3 个并发，不会因第三个平台加入而触发公开批量上限。不支持概览的平台出现在 `unsupportedPlatforms` 中，结果 `ok: false`、`partial: true`，而不是“没有安排”。
 
@@ -76,13 +80,13 @@ Backend 同时检查“工具被允许”和“工具属于所连接的平台”
 
 ## 兼容性约定
 
-- 当前真实支持的平台仍为 Canvas、Blackboard；扩展接口不代表新增平台已经可用。
+- 当前内置真实平台为 Canvas、Blackboard、Moodle；扩展接口与演进方案见 [EVOLUTION.md](EVOLUTION.md)。
 - 已发布平台 ID、CLI 命令、上游工具名和 profile 字段保持不变。
-- 现有配置版本仍为 `1`，无需迁移；未注册字段仍被严格拒绝。
-- 旧 Canvas / Blackboard profile 的 vault 文件名与认证附加数据保持不变。只有配置了新平台的 profile 才附加排序后的新平台 ID/来源，保证新来源参与隔离。
-- PolyU 仅是现有学校预设；`auth token` 仍是历史 Canvas 专用入口。这两处以及旧 vault 键格式是有意保留的兼容边界，不是新增平台需要复制的分支。
+- 现有配置版本仍为 `1`，无需迁移；`writes` 为可选字段（省略即 `readonly`），未注册字段仍被严格拒绝。
+- 旧 Canvas / Blackboard profile 的 vault 文件名与认证附加数据保持不变；新增 `writes` 策略不会导致现有凭据失效。只有配置了新平台的 profile 才附加排序后的新平台 ID/URL，保证新来源参与隔离。
+- 学校预设已迁入数据化的 [src/data/schools.json](../src/data/schools.json)，并支持 `$LMS_HOME/schools.json`（或 `LMS_SCHOOLS_FILE`）本地扩展目录；PolyU 仅是其中的一条预设条目。
 - 概览新增 `scope.platforms[platformId]`；原有平台的旧 scope 字段由各自定义中的 `legacyScope` 保留。新平台不要增加顶层遗留字段。
-- 当前契约支持 HTTPS 根来源及现有 Cookie 登录流程；OAuth、远程 MCP、非根路径部署等需要单独设计，不应藏在一个 runtime 中绕过安全边界。
+- 支持平台通过 `supportsSubpath: true` 声明干净的 HTTPS 子路径部署（如 Moodle 的 `https://school.edu/moodle`），并通过 `login.sessionCookiePattern` 匹配自定义会话 Cookie 前缀；OAuth2 PKCE、远程 MCP 等能力按 [EVOLUTION.md](EVOLUTION.md) 独立推进，不应在单个 runtime 中绕过安全边界。
 
 ## 验证层次
 

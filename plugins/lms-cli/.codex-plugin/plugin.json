@@ -1,7 +1,7 @@
 {
   "name": "lms-cli",
   "version": "0.4.7",
-  "description": "Multi-school Canvas / Blackboard CLI and Agent tools for school discovery, courses, announcements, assignments, feedback and schedules.",
+  "description": "Multi-school Canvas / Blackboard / Moodle CLI and Agent tools for school discovery, courses, announcements, assignments, feedback, downloads, and opt-in audited uploads/submissions.",
   "author": {
     "name": "zs-andy and contributors",
     "url": "https://github.com/zs-andy"
@@ -9,12 +9,12 @@
   "homepage": "https://github.com/zs-andy/lms-cli",
   "repository": "https://github.com/zs-andy/lms-cli",
   "license": "MIT",
-  "keywords": ["lms", "canvas", "blackboard", "education", "mcp", "multi-school"],
+  "keywords": ["lms", "canvas", "blackboard", "moodle", "education", "mcp", "multi-school"],
   "skills": "./skills/",
   "interface": {
     "displayName": "lms-cli",
-    "shortDescription": "多学校 Canvas / Blackboard CLI 与 Agent 工具",
-    "longDescription": "社区维护的多学校 CLI 与 Agent 工具。搜索并确认学校网址和时区后，查询 Canvas / Blackboard 的课程、通知、作业与反馈，按需保存待办、导出日历。支持独立账号、终端配置及更新提示；仅必要的学校授权使用窗口。非学校官方产品，具体功能取决于学校政策、接口权限和平台版本。",
+    "shortDescription": "多学校 Canvas / Blackboard / Moodle CLI 与 Agent 工具",
+    "longDescription": "社区维护的多学校 CLI 与 Agent 工具。搜索学校或直接粘贴任意课程网址即可自动识别并接入 Canvas / Blackboard / Moodle，查询课程、通知、作业、成绩反馈与原文件下载，按需保存待办、导出日历，并支持默认只读、按账号显式开启的带审计上传/草稿/提交/回复。非学校官方产品，具体功能取决于学校政策、接口权限和平台版本。",
     "developerName": "zs-andy and contributors",
     "websiteURL": "https://github.com/zs-andy/lms-cli",
     "privacyPolicyURL": "https://github.com/zs-andy/lms-cli/blob/main/PRIVACY.md",
@@ -24,7 +24,7 @@
     "composerIcon": "./assets/lms-icon.png",
     "logo": "./assets/lms-icon.png",
     "logoDark": "./assets/lms-icon.png",
-    "defaultPrompt": ["整理本周安排，考虑老师通知里的作业和调课。", "两平台最近有哪些重要通知？", "帮我查找指定课程的评分反馈和相关资料。"]
+    "defaultPrompt": ["整理本周安排，考虑老师通知里的作业和调课。", "已接入平台最近有哪些重要通知？", "帮我查找指定课程的评分反馈和相关资料。"]
   },
   "mcpServers": "./.mcp.json"
 }

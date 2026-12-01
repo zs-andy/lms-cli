@@ -38,21 +38,36 @@ test('public MCP server handles discovery, denied writes, profile listing and sh
   const transport = new StdioClientTransport({ command: process.execPath, args: [fileURLToPath(new URL('../dist/src/cli.js', import.meta.url)), 'mcp'], env: { ...process.env as Record<string, string>, LMS_HOME: home }, stderr: 'pipe' });
   transport.stderr?.on('data', () => {});
   try {
-    await client.connect(transport); const tools = (await client.listTools()).tools; assert.equal(tools.length, 18);
+    await client.connect(transport); const tools = (await client.listTools()).tools; assert.equal(tools.length, 22);
     assert(tools.some(t => t.name === 'lms_update_check'));
+    assert.equal(tools.find(t => t.name === 'lms_school_detect')?.annotations?.readOnlyHint, true);
+    assert.equal(tools.find(t => t.name === 'lms_profile_attach')?.annotations?.readOnlyHint, false);
     assert.equal(tools.find(t => t.name === 'lms_download_file')?.annotations?.readOnlyHint, false);
     assert.equal(tools.find(t => t.name === 'lms_call')?.annotations?.readOnlyHint, true);
+    assert.equal(tools.find(t => t.name === 'lms_write')?.annotations?.readOnlyHint, false);
+    assert.equal(tools.find(t => t.name === 'lms_write')?.annotations?.destructiveHint, true);
+    assert.equal(tools.find(t => t.name === 'lms_audit_list')?.annotations?.readOnlyHint, true);
+    // MCP profile creation/attach must never expose `writes` or `replace` so untrusted context cannot self-escalate or hijack origins.
+    assert.equal((tools.find(t => t.name === 'lms_profile_add')?.inputSchema as any)?.properties?.writes, undefined);
+    assert.equal((tools.find(t => t.name === 'lms_profile_attach')?.inputSchema as any)?.properties?.writes, undefined);
+    assert.equal((tools.find(t => t.name === 'lms_profile_attach')?.inputSchema as any)?.properties?.replace, undefined);
     const localDenied = await client.callTool({ name: 'lms_call', arguments: { tool: 'canvas_download_file', args: {} } });
     assert.equal(localDenied.isError, true); assert.match(JSON.stringify(localDenied), /LOCAL_FILE_TOOL/);
+    const moodleLocalDenied = await client.callTool({ name: 'lms_call', arguments: { tool: 'moodle_download_file', args: {} } });
+    assert.equal(moodleLocalDenied.isError, true); assert.match(JSON.stringify(moodleLocalDenied), /LOCAL_FILE_TOOL/);
     const batchDenied = await client.callTool({ name: 'lms_batch', arguments: { calls: [{ tool: 'canvas_download_file', args: {} }] } });
     assert.equal(batchDenied.isError, true); assert.match(JSON.stringify(batchDenied), /LOCAL_FILE_TOOL/);
     const bbLocalDenied = await client.callTool({ name: 'lms_call', arguments: { tool: 'bb_download_file', args: {} } });
     assert.equal(bbLocalDenied.isError, true); assert.match(JSON.stringify(bbLocalDenied), /LOCAL_FILE_TOOL/);
     const bbBatchDenied = await client.callTool({ name: 'lms_batch', arguments: { calls: [{ tool: 'bb_download_file', args: {} }] } });
     assert.equal(bbBatchDenied.isError, true); assert.match(JSON.stringify(bbBatchDenied), /LOCAL_FILE_TOOL/);
+    const writeBlockedByDefault = await client.callTool({ name: 'lms_write', arguments: { tool: 'canvas_upload_file', args: { file_path: '/tmp/a.pdf' } } });
+    assert.equal(writeBlockedByDefault.isError, true); assert.match(JSON.stringify(writeBlockedByDefault), /WRITES_DISABLED/);
+    const callWriteDenied = await client.callTool({ name: 'lms_call', arguments: { tool: 'canvas_submit_assignment', args: {} } });
+    assert.equal(callWriteDenied.isError, true); assert.match(JSON.stringify(callWriteDenied), /TOOL_NOT_ALLOWED/);
 
     assert(tools.some(t => t.name === 'lms_profile_add'));
-    const search = await client.callTool({ name: 'lms_school_search', arguments: { query: '理大', offline: true } });
+    const search = await client.callTool({ name: 'lms_school_search', arguments: { query: '\u7406\u5927', offline: true } });
     assert.equal(search.isError, false);
     const searchData = JSON.parse((search.content as any[])[0].text);
     assert.equal(searchData.matches[0].platforms.canvas, 'https://canvas.polyu.edu.hk');
@@ -63,6 +78,30 @@ test('public MCP server handles discovery, denied writes, profile listing and sh
     const denied = await client.callTool({ name: 'lms_call', arguments: { tool: 'bb_submit_assignment', args: {} } }); assert.equal(denied.isError, true);
     const added = await client.callTool({ name: 'lms_profile_add', arguments: { id: 'mcp-school', label: 'MCP School', timezone: 'Europe/London', canvas: 'https://mcp.school.edu' } }); assert.equal(added.isError, false);
     const duplicate = await client.callTool({ name: 'lms_profile_add', arguments: { id: 'mcp-school', label: 'Overwrite', timezone: 'UTC', canvas: 'https://other.edu' } }); assert.equal(duplicate.isError, true);
+    const detected = await client.callTool({ name: 'lms_school_detect', arguments: { url: 'https://elearn.mcp.ac.uk/moodle/course/view.php?id=9', offline: true } });
+    assert.equal(detected.isError, false);
+    const detectedData = JSON.parse((detected.content as any[])[0].text);
+    assert.equal(detectedData.platform, 'moodle');
+    assert.equal(detectedData.baseUrl, 'https://elearn.mcp.ac.uk/moodle');
+    assert.equal(detectedData.suggestedTimezone, 'Europe/London');
+    const ssrfBlocked = await client.callTool({ name: 'lms_school_detect', arguments: { url: 'http://127.0.0.1/moodle', offline: true } });
+    assert.equal(ssrfBlocked.isError, true);
+    const attached = await client.callTool({ name: 'lms_profile_attach', arguments: { profile: 'mcp-school', moodle: 'https://elearn.mcp.ac.uk/moodle' } });
+    assert.equal(attached.isError, false);
+    assert.equal(JSON.parse((attached.content as any[])[0].text).profile.moodle, 'https://elearn.mcp.ac.uk/moodle');
+    const hijackBlocked = await client.callTool({ name: 'lms_profile_attach', arguments: { profile: 'mcp-school', canvas: 'https://evil.school.edu' } });
+    assert.equal(hijackBlocked.isError, true);
+    assert.match(JSON.stringify(hijackBlocked), /PLATFORM_EXISTS/);
+    // Verify real compiled workers expose reviewed write tools via lms_tools(include_writes=true)
+    const writeCatalog = await client.callTool({ name: 'lms_tools', arguments: { profile: 'all-platforms', include_writes: true } });
+    assert.equal(writeCatalog.isError, false);
+    const writeCatalogRows = JSON.parse((writeCatalog.content as any[])[0].text) as Array<{ name: string; access?: string; permitted?: boolean }>;
+    assert(writeCatalogRows.some(r => r.name === 'canvas_upload_file' && r.access === 'write' && r.permitted === false));
+    assert(writeCatalogRows.some(r => r.name === 'moodle_upload_draft_file' && r.access === 'write' && r.permitted === false));
+    assert(writeCatalogRows.some(r => r.name === 'bb_save_draft' && r.access === 'write' && r.permitted === false));
+    assert(!writeCatalogRows.some(r => /start_quiz|save_quiz|submit_quiz|raw_request/.test(r.name)));
+    const auditBefore = await client.callTool({ name: 'lms_audit_list', arguments: { profile: 'polyu', limit: 10 } });
+    assert.equal(auditBefore.isError, false);
     const use = await client.callTool({ name: 'lms_profile_use', arguments: { id: 'mcp-school' } }); assert.equal(use.isError, false);
     const unconfigured = await client.callTool({ name: 'lms_call', arguments: { profile: 'mcp-school', tool: 'bb_whoami' } });
     assert.equal(unconfigured.isError, true); assert.match(JSON.stringify(unconfigured), /NOT_CONFIGURED/); assert.doesNotMatch(JSON.stringify(unconfigured), /authorization/);
@@ -81,7 +120,7 @@ test('CLI failure exit codes and JSON stay machine-readable', () => {
   const help = run(['init', '--help']);
   for (const definition of platformDefinitions) assert(help.stdout.includes(`--${definition.id} <origin>`));
   const otherSchool = run(['init', '--preset', 'other']); assert.equal(otherSchool.status, 1); assert.equal(JSON.parse(otherSchool.stdout).error.code, 'BAD_INPUT');
-  const search = run(['schools', 'search', '理大', '--offline', '--platform', 'blackboard']);
+  const search = run(['schools', 'search', '\u7406\u5927', '--offline', '--platform', 'blackboard']);
   assert.equal(search.status, 0, search.stderr); assert.equal(search.stderr, '');
   assert.deepEqual(JSON.parse(search.stdout).matches[0].platforms, { blackboard: 'https://learn.polyu.edu.hk' });
   const setupHelp = run(['setup', '--help']); assert.match(setupHelp.stdout, /--school/); assert.match(setupHelp.stdout, /--manual/);

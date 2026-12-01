@@ -1,13 +1,19 @@
 import { app, BrowserWindow, ipcMain, session, type WebContents, type IpcMainEvent, type IpcMainInvokeEvent, type Session as ElectronSession } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { getProfile, loadConfig, Platform, platforms, type Profile, type Platform as PlatformType } from '../config.js';
+import { getPlatform } from '../platforms/registry.js';
+import { matchesBaseUrl, probeUrlFor } from '../url.js';
 import { cookieHeader, allowedNavigation } from './cookies.js';
 import { validateInWorker } from './validate.js';
-import { authorizationHTML } from './ui.js';
+import { authorizationHTML, resolveUiLocale, statusFallbackMessage, type AuthStatusKey } from './ui.js';
 import { attachSchoolPage } from './school-view.js';
 import { loginStore, loginPage, loginSummary, canRestoreLogin, matchesLoginForm, LoginOptions, LoginAttempt, type LoginSummary } from './preferences.js';
 
-let controller: BrowserWindow; let busy = false; let message = '准备登录'; let abort: AbortController | undefined;
+let controller: BrowserWindow;
+let busy = false;
+let messageKey: AuthStatusKey = 'ready';
+let message = statusFallbackMessage('ready');
+let abort: AbortController | undefined;
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i >= 0 ? process.argv[i + 1] : undefined; };
 const fromCLI = process.argv.includes('--from-cli');
 const fromProfile = arg('--profile');
@@ -25,6 +31,16 @@ const preferences: Record<string, Partial<Record<PlatformType, LoginSummary>>> =
 type LoginContext = LoginAttempt & { windows: Set<BrowserWindow>; contents: Set<WebContents> };
 const loginWindows = new Map<number, LoginContext>();
 let activeLogin: { profile: Profile; platforms: PlatformType[]; automationStopped: boolean } | undefined;
+
+function setStatus(key: AuthStatusKey) {
+  messageKey = key;
+  message = statusFallbackMessage(key);
+}
+
+function activeLocale(): string {
+  return process.env.LMS_LOCALE || (typeof app.getLocale === 'function' ? app.getLocale() : 'en');
+}
+
 function stopAutomation() {
   if (activeLogin) activeLogin.automationStopped = true;
   for (const context of new Set(loginWindows.values())) {
@@ -32,20 +48,43 @@ function stopAutomation() {
     for (const contents of context.contents) if (!contents.isDestroyed()) contents.send('lms:stop-automation');
   }
 }
+
 function cancelLogin() {
   if (!busy) return;
   stopAutomation();
-  message = '正在取消本次登录…';
+  setStatus('cancellingLogin');
   abort?.abort();
 }
+
 function persistentPartition(profileId: string, platform: PlatformType) {
   return `persist:lms-login-${profileId}-${platform}`;
 }
+
 async function clearPersistentPartition(profileId: string, platform: PlatformType) {
   const stored = session.fromPartition(persistentPartition(profileId, platform));
-  await stored.clearStorageData(); await stored.clearCache();
+  await stored.clearStorageData();
+  await stored.clearCache();
 }
-const push = async () => { const c = await loadConfig(); const s = { profiles: c.profiles, active: fromProfile ?? c.active, lockedProfile: activeLogin?.profile.id ?? fromProfile, lockedPlatform: fromProfile ? arg('--platform') : undefined, currentPlatform, loginUrl, preferences, busy, message }; if (controller && !controller.isDestroyed()) controller.webContents.send('lms:update', s); return s; };
+
+const push = async () => {
+  const c = await loadConfig();
+  const s = {
+    profiles: c.profiles,
+    active: fromProfile ?? c.active,
+    lockedProfile: activeLogin?.profile.id ?? fromProfile,
+    lockedPlatform: fromProfile ? arg('--platform') : undefined,
+    currentPlatform,
+    loginUrl,
+    preferences,
+    busy,
+    message,
+    messageKey,
+    locale: activeLocale(),
+  };
+  if (controller && !controller.isDestroyed()) controller.webContents.send('lms:update', s);
+  return s;
+};
+
 function loginSender(event: IpcMainEvent | IpcMainInvokeEvent) {
   if (event.senderFrame !== event.sender.mainFrame) return;
   const context = loginWindows.get(event.sender.id);
@@ -66,10 +105,31 @@ function harden(contents: WebContents, context: LoginContext) {
   });
   contents.setWindowOpenHandler(({ url }) => {
     if (!allowedNavigation(url)) return { action: 'deny' };
-    return { action: 'allow', overrideBrowserWindowOptions: { parent: controller, ...(backgroundLogin ? { show: false, focusable: false } : {}), webPreferences: { disableDialogs: backgroundLogin, backgroundThrottling: !backgroundLogin, session: contents.session, preload: fileURLToPath(new URL('./login-preload.cjs', import.meta.url)), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true } } };
+    return {
+      action: 'allow',
+      overrideBrowserWindowOptions: {
+        parent: controller,
+        ...(backgroundLogin ? { show: false, focusable: false } : {}),
+        webPreferences: {
+          disableDialogs: backgroundLogin,
+          backgroundThrottling: !backgroundLogin,
+          session: contents.session,
+          preload: fileURLToPath(new URL('./login-preload.cjs', import.meta.url)),
+          nodeIntegration: false,
+          contextIsolation: true,
+          sandbox: true,
+          webSecurity: true,
+        },
+      },
+    };
   });
-  contents.on('did-create-window', child => { context.windows.add(child); child.on('closed', () => context.windows.delete(child)); harden(child.webContents, context); });
+  contents.on('did-create-window', child => {
+    context.windows.add(child);
+    child.on('closed', () => context.windows.delete(child));
+    harden(child.webContents, context);
+  });
 }
+
 async function authorize(p: Profile, platform: PlatformType, ephemeral: ElectronSession, signal: AbortSignal) {
   signal.throwIfAborted();
   await optionsPending;
@@ -77,8 +137,10 @@ async function authorize(p: Profile, platform: PlatformType, ephemeral: Electron
   let savedTotp = null;
   try {
     [saved, savedTotp] = await Promise.all([loginStore.read(p, platform), loginStore.readTotp(p, platform)]);
+  } catch {
+    setStatus('savedPasswordReadError');
+    await push();
   }
-  catch { message = '无法读取已保存密码，请手动登录。'; await push(); }
   const context: LoginContext = Object.assign(new LoginAttempt(saved, savedTotp), { windows: new Set<BrowserWindow>(), contents: new Set<WebContents>() });
   signal.throwIfAborted();
   if (activeLogin?.automationStopped) context.stopAutomation();
@@ -87,8 +149,21 @@ async function authorize(p: Profile, platform: PlatformType, ephemeral: Electron
     controller.setContentSize(1040, 780);
     const school = attachSchoolPage(controller, ephemeral, backgroundLogin);
     const contents = school.contents;
-    harden(contents, context); let done = false; let validating = false; let lastHeader = ''; let lastProbe = 0;
-    const finish = (error?: Error) => { if (done) return; done = true; clearInterval(timer); signal.removeEventListener('abort', cancelled); context.cancel(); school.close(); for (const child of [...context.windows]) if (!child.isDestroyed()) child.destroy(); error ? reject(error) : resolve(); };
+    harden(contents, context);
+    let done = false;
+    let validating = false;
+    let lastHeader = '';
+    let lastProbe = 0;
+    const finish = (error?: Error) => {
+      if (done) return;
+      done = true;
+      clearInterval(timer);
+      signal.removeEventListener('abort', cancelled);
+      context.cancel();
+      school.close();
+      for (const child of [...context.windows]) if (!child.isDestroyed()) child.destroy();
+      error ? reject(error) : resolve();
+    };
     const cancelled = () => finish(new Error('cancelled'));
     signal.addEventListener('abort', cancelled, { once: true });
     contents.on('destroyed', () => { if (!done) finish(new Error('cancelled')); });
@@ -96,12 +171,16 @@ async function authorize(p: Profile, platform: PlatformType, ephemeral: Electron
     const check = async () => {
       if (done || validating || signal.aborted || contents.isDestroyed() || contents.isLoadingMainFrame()) return;
       const url = contents.getURL();
-      if (!allowedNavigation(url) || new URL(url).origin !== p[platform]) return;
-      const header = cookieHeader(platform, p[platform]!, await ephemeral.cookies.get({ url: p[platform]! }));
+      if (!allowedNavigation(url) || !matchesBaseUrl(url, p[platform]!)) return;
+      const probeUrl = probeUrlFor(p[platform]!, getPlatform(platform).login.probePath);
+      const header = cookieHeader(platform, p[platform]!, await ephemeral.cookies.get({ url: probeUrl }));
       if (!header || (header === lastHeader && Date.now() - lastProbe < 12000)) return;
-      lastHeader = header; lastProbe = Date.now(); validating = true;
+      lastHeader = header;
+      lastProbe = Date.now();
+      validating = true;
       try {
-        message = '正在确认登录…'; await push();
+        setStatus('validating');
+        await push();
         await validateInWorker(p, platform, { kind: 'cookie', value: header, userAgent: contents.getUserAgent() }, signal);
         await optionsPending;
         if (done || signal.aborted) return;
@@ -111,20 +190,27 @@ async function authorize(p: Profile, platform: PlatformType, ephemeral: Electron
             if (done || signal.aborted) return;
             (preferences[p.id] ??= {})[platform] = loginSummary(await loginStore.read(p, platform), await loginStore.readTotp(p, platform));
             if (done || signal.aborted) return;
-          } catch { if (done || signal.aborted) return; message = '登录成功，但密码未能保存；请检查系统凭据库后重试。'; await push(); finish(); return; }
+          } catch {
+            if (done || signal.aborted) return;
+            setStatus('passwordSaveFailed');
+            await push();
+            finish();
+            return;
+          }
         }
-        message = context.record?.rememberPassword && !context.candidate && !context.record.credential
-          ? '登录成功。此登录页面不支持安全记住密码，下次仍需手动登录。' : '登录成功，可以返回 Codex。';
-        await push(); finish();
+        setStatus(context.record?.rememberPassword && !context.candidate && !context.record.credential ? 'rememberUnsupported' : 'success');
+        await push();
+        finish();
       } catch {
         // A guest-session probe can finish after the browser has reached SSO.
         // Do not turn this expected pre-login state into a spurious error.
-        if (!done && !contents.isDestroyed() && !contents.isLoadingMainFrame() &&
-            new URL(contents.getURL()).origin === p[platform]) {
-          message = '等待学校完成登录验证…'; await push();
+        if (!done && !contents.isDestroyed() && !contents.isLoadingMainFrame() && matchesBaseUrl(contents.getURL(), p[platform]!)) {
+          setStatus('waitingVerification');
+          await push();
         }
+      } finally {
+        validating = false;
       }
-      finally { validating = false; }
     };
     const timer = setInterval(() => { void check().catch(() => {}); }, 1200);
     // Let the institution's root route to its configured SSO/landing page.
@@ -134,15 +220,18 @@ async function authorize(p: Profile, platform: PlatformType, ephemeral: Electron
       // redirects to its IdP. The redirected page is already usable.
       const current = contents.getURL();
       if (allowedNavigation(current)) { loginUrl = loginPage(current) ?? loginUrl; void push(); return; }
-      message = '学校页面加载失败，请取消后重试。'; void push();
+      setStatus('pageLoadFailed');
+      void push();
     });
   });
 }
+
 async function start(profileId: string, selection: string) {
   if (busy) return;
   if (fromProfile && profileId !== fromProfile) throw new Error('Profile does not match the requested authorization');
   if (fromProfile && arg('--platform') && arg('--platform') !== 'all' && selection !== arg('--platform')) throw new Error('Platform does not match the requested authorization');
-  busy = true; abort = new AbortController();
+  busy = true;
+  abort = new AbortController();
   const sessions: Array<{ platform: PlatformType; store: ElectronSession }> = [];
   const timeout = setTimeout(() => abort?.abort(), 15 * 60_000);
   let success = false;
@@ -157,13 +246,14 @@ async function start(profileId: string, selection: string) {
     let completed = 0;
     for (const platform of selected) {
       abort.signal.throwIfAborted();
-      currentPlatform = platform; loginUrl = p[platform]!;
+      currentPlatform = platform;
+      loginUrl = p[platform]!;
       const pref = preferences[p.id]?.[platform];
       if (backgroundLogin && !(pref?.rememberPassword && pref.autoLogin && pref.hasPassword)) continue;
-      message = pref?.autoLogin && pref.hasPassword ? '正在准备自动登录，可取消或关闭自动登录' : '请在下方学校页面登录';
+      setStatus(pref?.autoLogin && pref.hasPassword ? 'autoLoginPreparing' : 'loginInSchoolPage');
       if (!pref?.rememberPassword) await clearPersistentPartition(p.id, platform);
       // Use the stable partition during the attempt so enabling remember-
-      // password after the page opens can retain the trusted-device cookie.
+      // password after the page opens can retain the trusted-device state.
       // The partition is cleared in finally when consent is not enabled.
       const store = session.fromPartition(persistentPartition(p.id, platform));
       sessions.push({ platform, store });
@@ -176,13 +266,25 @@ async function start(profileId: string, selection: string) {
       catch (error) { if (!backgroundLogin || abort.signal.aborted) throw error; }
     }
     success = completed === selected.length;
-  } catch { message = abort?.signal.aborted ? '已取消本次登录。' : '登录未完成，请重试。'; }
-  finally {
-    clearTimeout(timeout); abort?.abort(); activeLogin = undefined; currentPlatform = undefined; loginUrl = '';
+  } catch {
+    setStatus(abort?.signal.aborted ? 'cancelled' : 'failedRetry');
+  } finally {
+    clearTimeout(timeout);
+    abort?.abort();
+    activeLogin = undefined;
+    currentPlatform = undefined;
+    loginUrl = '';
     try {
-      for (const { platform, store } of sessions) if (!activeProfile || !preferences[activeProfile.id]?.[platform]?.rememberPassword) { await store.clearStorageData(); await store.clearCache(); }
+      for (const { platform, store } of sessions) {
+        if (!activeProfile || !preferences[activeProfile.id]?.[platform]?.rememberPassword) {
+          await store.clearStorageData();
+          await store.clearCache();
+        }
+      }
+    } finally {
+      busy = false;
+      await push();
     }
-    finally { busy = false; await push(); }
   }
   if (fromCLI) app.exit(success ? 0 : 2);
 }
@@ -198,9 +300,26 @@ async function boot() {
   const config = await loadConfig();
   for (const p of config.profiles) for (const platform of platforms(p)) {
     try { (preferences[p.id] ??= {})[platform] = loginSummary(await loginStore.read(p, platform), await loginStore.readTotp(p, platform)); }
-    catch { message = '无法读取已保存的登录选项，请检查系统凭据库。'; }
+    catch { setStatus('savedOptionsReadError'); }
   }
-  controller = new BrowserWindow({ show: false, focusable: !backgroundLogin, width: directLogin ? 1040 : 480, height: directLogin ? 780 : 460, minWidth: 420, minHeight: 320, useContentSize: true, title: 'lms-cli', webPreferences: { disableDialogs: backgroundLogin, backgroundThrottling: !backgroundLogin, preload: fileURLToPath(new URL('./preload.cjs', import.meta.url)), nodeIntegration: false, contextIsolation: true, sandbox: true } });
+  controller = new BrowserWindow({
+    show: false,
+    focusable: !backgroundLogin,
+    width: directLogin ? 1040 : 480,
+    height: directLogin ? 780 : 460,
+    minWidth: 420,
+    minHeight: 320,
+    useContentSize: true,
+    title: 'lms-cli',
+    webPreferences: {
+      disableDialogs: backgroundLogin,
+      backgroundThrottling: !backgroundLogin,
+      preload: fileURLToPath(new URL('./preload.cjs', import.meta.url)),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+    },
+  });
   controller.center();
   controller.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   controller.webContents.on('will-navigate', e => e.preventDefault());
@@ -209,7 +328,10 @@ async function boot() {
   });
   controller.on('close', () => { abort?.abort(); for (const w of BrowserWindow.getAllWindows()) if (w !== controller) w.destroy(); });
   ipcMain.handle('lms:state', e => { if (e.sender !== controller.webContents) throw new Error(); return push(); });
-  ipcMain.handle('lms:login', (e, id, platform) => { if (e.sender !== controller.webContents) throw new Error(); void start(id, platform).catch(() => { message = '无法开始登录，请重试。'; void push(); }); });
+  ipcMain.handle('lms:login', (e, id, platform) => {
+    if (e.sender !== controller.webContents) throw new Error();
+    void start(id, platform).catch(() => { setStatus('startFailed'); void push(); });
+  });
   ipcMain.handle('lms:cancel-login', e => {
     if (e.sender !== controller.webContents || e.senderFrame !== controller.webContents.mainFrame) throw new Error('Not authorized');
     cancelLogin();
@@ -225,8 +347,10 @@ async function boot() {
         const saved = await loginStore.read(active.profile, platform);
         if (saved) (preferences[active.profile.id] ??= {})[platform] = await loginStore.setOptions(active.profile, platform, { rememberPassword: true, autoLogin: false });
       }
-      if (activeLogin === active) message = '自动登录已关闭，可在学校窗口继续手动登录。';
-    } catch { if (activeLogin === active) message = '本次自动登录已停止，但设置未能保存；请检查系统凭据库后重试。'; }
+      if (activeLogin === active) setStatus('autoLoginStopped');
+    } catch {
+      if (activeLogin === active) setStatus('autoLoginStopSaveFailed');
+    }
     return push();
   });
   ipcMain.handle('lms:login-options', async (e, id, selection, input) => {
@@ -250,17 +374,22 @@ async function boot() {
           if (!options.rememberPassword) await clearPersistentPartition(p.id, platform);
         }
         const ready = selected.every(platform => preferences[p.id]?.[platform]?.hasPassword);
-        if (activeLogin === active) message = !options.rememberPassword ? '不再保存密码，自动登录已关闭'
-          : !ready ? '完成本次学校登录后，才会安全保存密码'
-          : options.autoLogin ? '已开启，下次将自动登录' : '仅记住密码，由你点击登录';
+        if (activeLogin === active) {
+          setStatus(!options.rememberPassword ? 'optionsDisabled'
+            : !ready ? 'optionsPendingSave'
+            : options.autoLogin ? 'optionsAutoEnabled' : 'optionsRememberOnly');
+        }
       } catch {
         stopAutomation();
         for (const [context, record] of previous) if (context.contents.size) { context.record = record; if (!record) context.candidate = undefined; }
-        throw new Error('无法保存登录选项，请检查系统凭据库后重试。');
-      } finally { optionsSaving = false; }
+        throw new Error('Could not save sign-in options. Check your system keychain and retry.');
+      } finally {
+        optionsSaving = false;
+      }
     })();
     optionsPending = save.then(() => {}, () => {});
-    await save; return push();
+    await save;
+    return push();
   });
   ipcMain.on('lms:login-capture', (event, input) => {
     const sender = loginSender(event);
@@ -279,13 +408,13 @@ async function boot() {
     const otpProgress = phase.startsWith('otp-') && sender.context.canSubmitOtp(sender.page, form);
     if (!passwordProgress && !stepProgress && !otpProgress) return;
     if (phase === 'manual' || phase === 'step-manual' || phase === 'otp-manual') sender.context.stopAutomation();
-    message = phase === 'manual' ? '自动登录已停止，请在学校页面手动继续'
-      : phase === 'step-manual' ? '分步自动登录已停止，请在学校页面手动继续'
-      : phase === 'otp-manual' ? '自动验证码已停止，请在学校页面手动继续'
-      : phase === 'otp-filled' ? '已填入一次性验证码，2 秒后自动提交；可取消'
-      : phase === 'step-filled' ? '已填入分步登录信息，2 秒后自动提交；可取消'
-      : sender.context.canSubmit(sender.page, form) ? '已填入账号密码，2 秒后自动登录；可取消'
-      : '已填入账号密码，请点击学校的登录按钮';
+    setStatus(phase === 'manual' ? 'progressManual'
+      : phase === 'step-manual' ? 'progressStepManual'
+      : phase === 'otp-manual' ? 'progressOtpManual'
+      : phase === 'otp-filled' ? 'progressOtpFilled'
+      : phase === 'step-filled' ? 'progressStepFilled'
+      : sender.context.canSubmit(sender.page, form) ? 'progressFilledAuto'
+      : 'progressFilledManual');
     void push();
   });
   ipcMain.handle('lms:login-fill', (event, form) => {
@@ -302,20 +431,21 @@ async function boot() {
   });
   ipcMain.handle('lms:login-otp-submit', (event, form) => {
     const sender = loginSender(event);
-    return sender?.context.canSubmitOtp(sender.page, form) ?? false;
+    return sender ? sender.context.canSubmitOtp(sender.page, form) : false;
   });
-  await controller.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(authorizationHTML())}`);
+  await controller.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(authorizationHTML(resolveUiLocale(activeLocale())))}`);
   if (!backgroundLogin) { controller.show(); controller.focus(); controller.moveTop(); }
   const initial = config.profiles.find(p => p.id === (fromProfile ?? config.active));
   const selection = fromProfile ? arg('--platform') ?? 'all' : 'all';
   const selected = initial ? (selection === 'all' ? platforms(initial) : [Platform.parse(selection)]) : [];
   if (!initial && backgroundLogin) { app.exit(2); return; }
-  if (initial && (fromProfile || canRestoreLogin(selected, preferences[initial.id])))
+  if (initial && (fromProfile || canRestoreLogin(selected, preferences[initial.id]))) {
     void start(initial.id, selection).catch(() => {
       if (backgroundLogin) { app.exit(2); return; }
-      message = '未能打开已保存的登录，请点击开始登录重试。';
+      setStatus('restoreFailed');
       void push();
     });
+  }
 }
 
 void boot().catch(() => { app.exit(1); });

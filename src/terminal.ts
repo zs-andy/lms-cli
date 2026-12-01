@@ -4,9 +4,9 @@ import { LmsError } from './errors.js';
 
 export const interactive = () => Boolean(stdin.isTTY && stderr.isTTY);
 export async function question(message: string, fallback?: string): Promise<string> {
-  if (!interactive()) throw new LmsError('INPUT_REQUIRED', '非交互环境需要完整参数；没有修改未确认的配置。', '运行 lms setup --help，或在终端运行 lms setup。');
+  if (!interactive()) throw new LmsError('INPUT_REQUIRED', 'Complete arguments are required in non-interactive mode; nothing was modified.', 'Run `lms setup --help`, or run `lms setup` in an interactive terminal.');
   const rl = createInterface({ input: stdin, output: stderr });
   try { return (await rl.question(`${message}${fallback ? ` [${fallback}]` : ''}: `)).trim() || fallback || ''; }
   finally { rl.close(); }
 }
-export async function confirm(message: string) { return /^(y|yes|是)$/i.test(await question(`${message} [y/N]`)); }
+export async function confirm(message: string) { return /^(y|yes)$/i.test(await question(`${message} [y/N]`)); }

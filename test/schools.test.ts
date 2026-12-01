@@ -44,7 +44,7 @@ test('domain search selects the documented domain parameter and normalizes the r
 
 test('offline presets support Chinese aliases and platform filtering with no requests', async t => {
   const fetcher = t.mock.fn(noNetwork);
-  for (const query of ['理大', '香港理工大学', '香港理工大學', 'polyu']) {
+  for (const query of ['\u7406\u5927', '\u9999\u6e2f\u7406\u5de5\u5927\u5b66', '\u9999\u6e2f\u7406\u5de5\u5927\u5b78', 'polyu']) {
     const result = await searchSchools(query, { platform: 'blackboard', offline: true }, fetcher);
     assert.equal(result.matches.length, 1);
     assert.deepEqual(result.matches[0]?.platforms, { blackboard: 'https://learn.polyu.edu.hk' });

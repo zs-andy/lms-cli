@@ -4,16 +4,22 @@ import type { Tool, CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { Ajv } from 'ajv';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { getProfile, platforms, type Platform, type Profile } from './config.js';
+import { effectiveMaxUploadBytes, effectiveWriteMode, getProfile, platforms, type Platform, type Profile } from './config.js';
 import { vault } from './vault.js';
-import { isAllowed, platformFor } from './policy.js';
+import { assertWritePermitted, isAllowed, platformFor, tierPermitted, writeToolFor } from './policy.js';
 import { LmsError, publicError } from './errors.js';
 import { VERSION } from './version.js';
-import { getPlatform, isPlatformEnvironment, isLocalFileTool, toolPlatform } from './platforms/registry.js';
+import { getPlatform, getWriteTool, isLocalFileTool, isPlatformEnvironment, isWriteTool, toolPlatform } from './platforms/registry.js';
 import { planOverview } from './platforms/overview.js';
-import type { ReadCall } from './platforms/types.js';
+import type { ReadCall, WriteCategory, WriteMode, WriteTier } from './platforms/types.js';
+import { extractSafeTarget, inspectLocalUploadFiles, recordAudit, type AuditedFile } from './audit.js';
 
-export interface Connection { tools: Tool[]; call(name: string, args: Record<string, unknown>): Promise<CallToolResult>; close(): Promise<void>; }
+export interface Connection {
+  tools: Tool[];
+  writeTools?: Tool[];
+  call(name: string, args: Record<string, unknown>): Promise<CallToolResult>;
+  close(): Promise<void>;
+}
 export type Connect = (p: Profile, platform: Platform) => Promise<Connection>;
 const validate = new Ajv({ allErrors: true, strict: false, validateFormats: false });
 const workerPath = fileURLToPath(new URL('./worker.js', import.meta.url));
@@ -28,7 +34,16 @@ export const connectUpstream: Connect = async (p, platform) => {
   try {
     await client.connect(transport, { timeout: 15_000 });
     const { tools } = await client.listTools();
-    return { tools: tools.filter(t => isAllowed(t.name, platform)), call: (name, args) => client.callTool({ name, arguments: args }, undefined, { timeout: isLocalFileTool(name) ? 360_000 : 45_000 }) as Promise<CallToolResult>, close: () => client.close() };
+    return {
+      tools: tools.filter(t => isAllowed(t.name, platform)),
+      writeTools: tools.filter(t => getWriteTool(t.name)?.platform === platform),
+      call: (name, args) => client.callTool(
+        { name, arguments: args },
+        undefined,
+        { timeout: isLocalFileTool(name) || isWriteTool(name) ? 360_000 : 45_000 },
+      ) as Promise<CallToolResult>,
+      close: () => client.close(),
+    };
   } catch { await client.close().catch(() => {}); throw new LmsError('CONNECTOR_UNAVAILABLE', `${platform} connector did not start.`, 'Run lms doctor. Reinstall the package if its built files are missing.'); }
 };
 
@@ -38,6 +53,72 @@ export interface ReadResult {
   fetchedAt: string; cached: boolean; elapsedMs: number; coverage: string; data?: CallToolResult;
   error?: ReturnType<typeof publicError>;
 }
+
+export interface WriteResult {
+  ok: boolean;
+  dryRun: boolean;
+  profile: string;
+  platform: Platform | null;
+  tool: string;
+  tier?: WriteTier;
+  category?: WriteCategory;
+  reversible?: boolean;
+  requiresConfirm?: boolean;
+  writeMode?: WriteMode;
+  origin: string;
+  timezone: string;
+  executedAt: string;
+  elapsedMs: number;
+  authorized?: boolean;
+  auditId?: string;
+  target?: Record<string, string | number | boolean>;
+  files?: AuditedFile[];
+  data?: CallToolResult;
+  note?: string;
+  error?: ReturnType<typeof publicError>;
+}
+
+function classifyDiagnosticError(platform: Platform, profileId: string, diagnostic: string): LmsError {
+  if (/SESSION_EXPIRED|NOT_AUTHENTICATED|expired|redirected|credentials|AUTH_REQUIRED|\b401\b/i.test(diagnostic)) {
+    return new LmsError('AUTH_REQUIRED', `${platform} requires authorization.`, `Run lms auth login --profile ${profileId} --platform ${platform}.`);
+  }
+  if (/WRITES_DISABLED/i.test(diagnostic)) {
+    return new LmsError('WRITES_DISABLED', `Remote writes are disabled in the ${platform} worker.`, `Run lms profiles writes ${profileId} --mode draft --yes (or --mode standard --yes).`);
+  }
+  if (/ALREADY_SUBMITTED|already has a submission/i.test(diagnostic)) {
+    return new LmsError('ALREADY_SUBMITTED', 'This assignment already has a submission; pass allow_resubmit: true (or --allow-resubmit) to overwrite.');
+  }
+  if (/CONFIRMATION_REQUIRED|confirm was not true/i.test(diagnostic)) {
+    return new LmsError('CONFIRMATION_REQUIRED', 'Explicit confirmation is required before performing this write operation.');
+  }
+  if (/FORBIDDEN|\b403\b/i.test(diagnostic)) return new LmsError('FORBIDDEN', 'The platform denied access to this resource.');
+  if (/NOT_FOUND|\b404\b/i.test(diagnostic)) return new LmsError('NOT_FOUND', 'The platform could not find this resource.');
+  const downloadCode = diagnostic.match(/\b(DOWNLOAD_(?:INPUT|FILENAME|LIMIT|INVALID|INCOMPLETE|EXISTS))\b/)?.[1];
+  if (downloadCode) {
+    const messages: Record<string, string> = {
+      DOWNLOAD_INPUT: 'Provide valid platform file identifiers and an absolute local directory.',
+      DOWNLOAD_FILENAME: 'Use a shorter filename without directory separators.',
+      DOWNLOAD_LIMIT: 'The file exceeds the configured download byte limit.',
+      DOWNLOAD_INVALID: 'The response is not the requested file. No final file was saved.',
+      DOWNLOAD_INCOMPLETE: 'The download was incomplete. No final file was saved; retry the request.',
+      DOWNLOAD_EXISTS: 'A file with that name already exists. Existing files were preserved.',
+    };
+    return new LmsError(downloadCode, messages[downloadCode]!);
+  }
+  const uploadCode = diagnostic.match(/\b(UPLOAD_(?:INPUT|NOT_FOUND|LIMIT|FAILED|UNSUPPORTED))\b/)?.[1];
+  if (uploadCode) {
+    const messages: Record<string, string> = {
+      UPLOAD_INPUT: 'Provide a valid absolute path to a non-empty regular local file.',
+      UPLOAD_NOT_FOUND: 'The requested local file does not exist or could not be read.',
+      UPLOAD_LIMIT: 'The file exceeds the configured upload byte limit.',
+      UPLOAD_FAILED: 'The platform rejected or did not complete the file upload.',
+      UPLOAD_UNSUPPORTED: 'This platform or credential mode does not support this upload operation.',
+    };
+    return new LmsError(uploadCode, messages[uploadCode]!);
+  }
+  return new LmsError('UPSTREAM_FAILED', 'The platform request failed. This is not an empty result.', 'Check scope and IDs; try a smaller request or reauthorize.');
+}
+
 export class Backend {
   private connections = new Map<string, Entry>();
   private cache = new Map<string, ReadResult>();
@@ -45,7 +126,8 @@ export class Backend {
   constructor(private connect: Connect = connectUpstream, private generation: (p: Profile, s: Platform) => Promise<string | null> = (p, s) => vault.generation(p, s)) {}
   private async connection(p: Profile, platform: Platform) {
     if (!p[platform]) throw new LmsError('NOT_CONFIGURED', `${platform} is not configured in profile ${p.id}.`);
-    const key = JSON.stringify([p.id, platform, p[platform]]); const generation = await this.generation(p, platform);
+    const key = JSON.stringify([p.id, platform, p[platform], effectiveWriteMode(p, platform), effectiveMaxUploadBytes(p)]);
+    const generation = await this.generation(p, platform);
     const old = this.connections.get(key);
     if (old?.generation === generation) return old.connection;
     // Publish the replacement promise before awaiting old-process shutdown. Concurrent
@@ -59,10 +141,65 @@ export class Backend {
     connection.catch(() => { if (this.connections.get(key) === entry) this.connections.delete(key); });
     return connection;
   }
-  async catalog(p: Profile, options: { platform?: Platform; query?: string; name?: string } = {}) {
+  async catalog(p: Profile, options: { platform?: Platform; query?: string; name?: string; includeWrites?: boolean } = {}) {
+    if (options.name && isWriteTool(options.name)) {
+      const { platform, tool: spec } = writeToolFor(options.name);
+      const conn = await this.connection(p, platform);
+      const pool = conn.writeTools ?? conn.tools;
+      const upstream = pool.find(t => t.name === options.name);
+      if (!upstream) throw new LmsError('TOOL_NOT_FOUND', 'Write tool unavailable in this connector version.');
+      const mode = effectiveWriteMode(p, platform);
+      return [{
+        platform,
+        name: upstream.name,
+        description: upstream.description ?? spec.description,
+        access: 'write' as const,
+        tier: spec.tier,
+        category: spec.category,
+        reversible: spec.reversible,
+        requiresConfirm: spec.requiresConfirm,
+        permitted: tierPermitted(mode, spec.tier),
+        profileWriteMode: mode,
+        inputSchema: upstream.inputSchema,
+      }];
+    }
     const selected = options.name ? [platformFor(options.name)] : options.platform ? [options.platform] : platforms(p);
-    const results = await Promise.all(selected.map(async s => ({ platform: s, tools: (await this.connection(p, s)).tools.filter(tool => isAllowed(tool.name, s)) })));
-    const found = results.flatMap(({ platform, tools }) => tools.filter(t => (!options.name || t.name === options.name) && (!options.query || `${t.name} ${t.description}`.toLowerCase().includes(options.query.toLowerCase()))).map(t => ({ platform, name: t.name, description: t.description, ...(options.name ? { inputSchema: t.inputSchema } : {}) })));
+    const results = await Promise.all(selected.map(async s => {
+      const conn = await this.connection(p, s);
+      const read = conn.tools.filter(tool => isAllowed(tool.name, s));
+      const write = options.includeWrites
+        ? (conn.writeTools ?? conn.tools).filter(tool => getWriteTool(tool.name)?.platform === s)
+        : [];
+      return { platform: s, read, write };
+    }));
+    const readEntries = results.flatMap(({ platform, read }) =>
+      read
+        .filter(t => (!options.name || t.name === options.name) && (!options.query || `${t.name} ${t.description}`.toLowerCase().includes(options.query.toLowerCase())))
+        .map(t => ({ platform, name: t.name, description: t.description, ...(options.name ? { inputSchema: t.inputSchema } : {}) })),
+    );
+    const writeEntries = options.includeWrites && !options.name
+      ? results.flatMap(({ platform, write }) => {
+        const mode = effectiveWriteMode(p, platform);
+        return write
+          .filter(t => !options.query || `${t.name} ${t.description}`.toLowerCase().includes(options.query.toLowerCase()))
+          .map(t => {
+            const spec = getWriteTool(t.name)!.tool;
+            return {
+              platform,
+              name: t.name,
+              description: t.description ?? spec.description,
+              access: 'write' as const,
+              tier: spec.tier,
+              category: spec.category,
+              reversible: spec.reversible,
+              requiresConfirm: spec.requiresConfirm,
+              permitted: tierPermitted(mode, spec.tier),
+              profileWriteMode: mode,
+            };
+          });
+      })
+      : [];
+    const found = [...readEntries, ...writeEntries];
     if (options.name && !found.length) throw new LmsError('TOOL_NOT_FOUND', 'Tool unavailable in this connector version.');
     return found;
   }
@@ -89,22 +226,7 @@ export class Backend {
         if (await this.generation(p, platform) !== generation) throw new LmsError('SESSION_CHANGED', 'Authorization changed during the request; retry with the new session.');
         if (data.isError) {
           const diagnostic = data.content.filter(c => c.type === 'text').map(c => c.text).join(' ');
-          if (/SESSION_EXPIRED|NOT_AUTHENTICATED|expired|redirected|credentials|AUTH_REQUIRED|\b401\b/i.test(diagnostic)) throw new LmsError('AUTH_REQUIRED', `${platform} requires authorization.`, `Run lms auth login --profile ${p.id} --platform ${platform}.`);
-          if (/FORBIDDEN|\b403\b/i.test(diagnostic)) throw new LmsError('FORBIDDEN', 'The platform denied access to this resource.');
-          if (/NOT_FOUND|\b404\b/i.test(diagnostic)) throw new LmsError('NOT_FOUND', 'The platform could not find this resource.');
-          const downloadCode = diagnostic.match(/\b(DOWNLOAD_(?:INPUT|FILENAME|LIMIT|INVALID|INCOMPLETE|EXISTS))\b/)?.[1];
-          if (downloadCode) {
-            const messages: Record<string, string> = {
-              DOWNLOAD_INPUT: 'Provide valid platform file identifiers and an absolute local directory.',
-              DOWNLOAD_FILENAME: 'Use a shorter filename without directory separators.',
-              DOWNLOAD_LIMIT: 'The file exceeds the configured download byte limit.',
-              DOWNLOAD_INVALID: 'The response is not the requested file. No final file was saved.',
-              DOWNLOAD_INCOMPLETE: 'The download was incomplete. No final file was saved; retry the request.',
-              DOWNLOAD_EXISTS: 'A file with that name already exists. Existing files were preserved.',
-            };
-            throw new LmsError(downloadCode, messages[downloadCode]!);
-          }
-          throw new LmsError('UPSTREAM_FAILED', 'The platform request failed. This is not an empty result.', 'Check scope and IDs; try a smaller request or reauthorize.');
+          throw classifyDiagnosticError(platform, p.id, diagnostic);
         }
         const result: ReadResult = { ...base, ok: true, fetchedAt: new Date().toISOString(), elapsedMs: Date.now() - started, data };
         // Memory-only response caching; never persist raw course data or auth errors in logs.
@@ -117,6 +239,192 @@ export class Backend {
       try { return await read; } finally { if (cacheable) this.inFlight.delete(key); }
     } catch (e) { return { ...base, elapsedMs: Date.now() - started, error: publicError(e) }; }
   }
+
+  /** Execute or dry-run a reviewed remote write tool under profile policy, confirmation, and audit controls. */
+  async write(
+    p: Profile,
+    name: string,
+    args: Record<string, unknown> = {},
+    options: { dryRun?: boolean; confirm?: boolean } = {},
+  ): Promise<WriteResult> {
+    const started = Date.now();
+    const dryRun = Boolean(options.dryRun);
+    const confirmed = options.confirm === true || args.confirm === true;
+    const registered = getWriteTool(name);
+    const base: WriteResult = {
+      ok: false,
+      dryRun,
+      profile: p.id,
+      platform: registered?.platform ?? null,
+      tool: name,
+      ...(registered ? {
+        tier: registered.tool.tier,
+        category: registered.tool.category,
+        reversible: registered.tool.reversible,
+        requiresConfirm: registered.tool.requiresConfirm,
+      } : {}),
+      origin: registered ? (p[registered.platform] ?? '') : '',
+      timezone: p.timezone,
+      executedAt: new Date().toISOString(),
+      elapsedMs: 0,
+    };
+
+    let files: AuditedFile[] = [];
+    const target = extractSafeTarget(args);
+
+    try {
+      const { platform, tool: spec, mode } = assertWritePermitted(p, name);
+      base.writeMode = mode;
+      const client = await this.connection(p, platform);
+      const upstreamTool = (client.writeTools ?? client.tools).find(t => t.name === name);
+      if (!upstreamTool) throw new LmsError('TOOL_NOT_FOUND', 'Write tool unavailable in this connector version.');
+
+      const properties = (upstreamTool.inputSchema as { properties?: Record<string, unknown> }).properties ?? {};
+      const normalizedArgs: Record<string, unknown> = { ...args };
+      if ('confirm' in properties && normalizedArgs.confirm === undefined) {
+        normalizedArgs.confirm = dryRun ? true : confirmed;
+      }
+
+      const checker = validate.compile({ ...upstreamTool.inputSchema, additionalProperties: false });
+      if (!checker(normalizedArgs)) {
+        throw new LmsError(
+          'BAD_INPUT',
+          checker.errors?.map(e => `${e.instancePath || '/'} ${e.message}`).join('; ') ?? 'Invalid arguments',
+          `Use lms tools --name ${name} for its schema.`,
+        );
+      }
+
+      files = await inspectLocalUploadFiles(normalizedArgs, effectiveMaxUploadBytes(p));
+      const generation = await this.generation(p, platform);
+
+      if (dryRun) {
+        const audit = await recordAudit({
+          profile: p.id,
+          platform,
+          tool: name,
+          tier: spec.tier,
+          category: spec.category,
+          origin: base.origin,
+          dryRun: true,
+          confirmed,
+          ok: true,
+          elapsedMs: Date.now() - started,
+          target,
+          ...(files.length ? { files } : {}),
+        });
+        return {
+          ...base,
+          ok: true,
+          executedAt: new Date().toISOString(),
+          elapsedMs: Date.now() - started,
+          authorized: Boolean(generation),
+          auditId: audit.id,
+          target,
+          ...(files.length ? { files } : {}),
+          note: spec.requiresConfirm
+            ? 'Dry-run validated locally. No remote changes were made. Pass --confirm (CLI) or confirm: true (MCP) after explicit user confirmation to execute.'
+            : 'Dry-run validated locally. No remote changes were made.',
+        };
+      }
+
+      if (spec.requiresConfirm && !confirmed) {
+        await recordAudit({
+          profile: p.id,
+          platform,
+          tool: name,
+          tier: spec.tier,
+          category: spec.category,
+          origin: base.origin,
+          dryRun: false,
+          confirmed: false,
+          ok: false,
+          elapsedMs: Date.now() - started,
+          target,
+          ...(files.length ? { files } : {}),
+          errorCode: 'CONFIRMATION_REQUIRED',
+        });
+        throw new LmsError(
+          'CONFIRMATION_REQUIRED',
+          `Write tool "${name}" (${spec.tier}) requires explicit confirmation.`,
+          'Run with dry_run first to review the target and file SHA-256, then pass --confirm (CLI) or confirm: true (MCP) only after explicit user confirmation.',
+        );
+      }
+
+      if (!generation) {
+        throw new LmsError('AUTH_REQUIRED', `Sign in to ${platform}.`, `Run lms auth login --profile ${p.id} --platform ${platform}.`);
+      }
+
+      let data: CallToolResult;
+      try {
+        data = await client.call(name, normalizedArgs);
+      } catch {
+        throw new LmsError('UPSTREAM_TIMEOUT_OR_PROTOCOL', 'The connector timed out or returned an invalid response during the write operation.', 'Verify remote state on the LMS before retrying to avoid duplicate submissions.');
+      }
+
+      if (await this.generation(p, platform) !== generation) {
+        throw new LmsError('SESSION_CHANGED', 'Authorization changed during the write request; verify remote state before retrying.');
+      }
+      if (data.isError) {
+        const diagnostic = data.content.filter(c => c.type === 'text').map(c => c.text).join(' ');
+        throw classifyDiagnosticError(platform, p.id, diagnostic);
+      }
+
+      const audit = await recordAudit({
+        profile: p.id,
+        platform,
+        tool: name,
+        tier: spec.tier,
+        category: spec.category,
+        origin: base.origin,
+        dryRun: false,
+        confirmed,
+        ok: true,
+        elapsedMs: Date.now() - started,
+        target,
+        ...(files.length ? { files } : {}),
+      });
+      // Invalidate read cache for this profile/platform after a successful write.
+      this.cache.clear();
+      return {
+        ...base,
+        ok: true,
+        executedAt: new Date().toISOString(),
+        elapsedMs: Date.now() - started,
+        authorized: true,
+        auditId: audit.id,
+        target,
+        ...(files.length ? { files } : {}),
+        data,
+      };
+    } catch (e) {
+      const err = publicError(e);
+      if (registered && err.code !== 'CONFIRMATION_REQUIRED') {
+        await recordAudit({
+          profile: p.id,
+          platform: registered.platform,
+          tool: name,
+          tier: registered.tool.tier,
+          category: registered.tool.category,
+          origin: base.origin,
+          dryRun,
+          confirmed,
+          ok: false,
+          elapsedMs: Date.now() - started,
+          target,
+          ...(files.length ? { files } : {}),
+          errorCode: err.code,
+        }).catch(() => {});
+      }
+      return {
+        ...base,
+        elapsedMs: Date.now() - started,
+        target,
+        ...(files.length ? { files } : {}),
+        error: err,
+      };
+    }
+  }
+
   async batch(p: Profile, calls: ReadCall[], fresh = false) {
     if (!calls.length || calls.length > 8) throw new LmsError('BAD_INPUT', 'Batch must contain 1–8 calls.');
     return this.readMany(p, calls, fresh);

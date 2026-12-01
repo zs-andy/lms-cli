@@ -112,7 +112,7 @@ test('it gives up after the configured attempts with a clear message', async t =
   const { file, calls } = await setup(t, call => call.n === 1 ? whole({ cutAfter: 3 * 1024, error: true }) : partial(call.range!, { cutAfter: 1024, error: true }));
   const error = await failure(download(url, file, 1024 * 1024, { ...fast, attempts: 3 }));
   assert(error instanceof LmsError); assert.equal(error.code, 'UPDATE_DOWNLOAD_FAILED');
-  assert.match(error.message, /已尝试 3 次/); assert.match(error.message, /当前版本保持不变/); assert.match(error.hint ?? '', /SHA256SUMS\.txt/);
+  assert.match(error.message, /3 attempts/); assert.match(error.message, /remains unchanged/i); assert.match(error.hint ?? '', /SHA256SUMS\.txt/);
   assert.equal(calls.length, 3);
 });
 
@@ -120,7 +120,7 @@ test('the total time budget is shared by all attempts', async t => {
   const { file, calls } = await setup(t, () => whole({ stallAfter: 1024 }));
   const started = Date.now();
   const error = await failure(download(url, file, 1024 * 1024, { stallMs: 50, totalMs: 500, attempts: 100, retryDelayMs: 50 }));
-  assert(error instanceof LmsError); assert.match(error.message, /超过/);
+  assert(error instanceof LmsError); assert.match(error.message, /exceeded/i);
   assert(Date.now() - started < 2500); assert(calls.length < 100);
 });
 
@@ -128,7 +128,7 @@ test('it never continues onto a file it did not create, and the size cap covers 
   const existing = await setup(t, () => whole());
   await writeFile(existing.file, 'unrelated');
   const refused = await failure(download(url, existing.file, 1024 * 1024, fast));
-  assert(refused instanceof LmsError); assert.match(refused.message, /已存在/); assert.equal(existing.calls.length, 1);
+  assert(refused instanceof LmsError); assert.match(refused.message, /already exists/i); assert.equal(existing.calls.length, 1);
   assert.equal(await readFile(existing.file, 'utf8'), 'unrelated');
   t.mock.restoreAll();
   const capped = await setup(t, call => call.n === 1 ? whole({ cutAfter: 3 * 1024, error: true }) : partial(call.range!));

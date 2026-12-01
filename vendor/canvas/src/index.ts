@@ -20,6 +20,7 @@ import {
 import { htmlToText, trimQuotedReply } from "./html.js";
 import { extractFileText } from "./extract.js";
 import { saveCanvasFile } from './download.js';
+import { uploadCanvasFile, submitCanvasAssignment, replyCanvasDiscussion } from './write.js';
 import { CanvasDownloadShape } from '../../../src/platforms/canvas/download-schema.js';
 import { listCourseFiles } from './files.js';
 
@@ -81,6 +82,51 @@ server.registerTool('canvas_download_file', {
   inputSchema: CanvasDownloadShape,
   annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
 }, safe(async options => jsonResult(await saveCanvasFile(options))));
+
+server.registerTool('canvas_upload_file', {
+  title: 'Upload a local file to Canvas (personal files or assignment staging)',
+  description: 'Upload one local file using Canvas 3-step upload (never sends Canvas credentials to S3/CDN). Pass course_id + assignment_id to stage a file for an assignment without submitting yet, or omit both to upload to personal Canvas files. Requires profile write mode "draft" or "standard".',
+  inputSchema: {
+    file_path: z.string().min(1).describe('Absolute path to the local file to upload.'),
+    course_id: z.number().int().positive().optional().describe('Optional Canvas course ID (must be paired with assignment_id to stage for an assignment).'),
+    assignment_id: z.number().int().positive().optional().describe('Optional Canvas assignment ID (must be paired with course_id).'),
+    folder_path: z.string().min(1).max(200).optional().describe('Optional personal folder path when uploading to user files.'),
+    filename: z.string().min(1).max(220).optional().describe('Optional remote filename override (no path separators).'),
+    content_type: z.string().min(1).max(120).optional().describe('Optional MIME type override.'),
+  },
+  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+}, safe(async options => jsonResult(await uploadCanvasFile(options))));
+
+server.registerTool('canvas_submit_assignment', {
+  title: 'Submit a Canvas assignment (file upload, text entry, or URL)',
+  description: 'Submit an assignment to Canvas for grading. Supports online_upload (existing file_ids and/or local file_paths uploaded via 3-step flow), online_text_entry (body), or online_url (url). Checks existing submissions and refuses overwrite unless allow_resubmit is true. Requires profile write mode "standard" and confirm: true.',
+  inputSchema: {
+    course_id: z.number().int().positive().describe('Canvas course ID.'),
+    assignment_id: z.number().int().positive().describe('Canvas assignment ID.'),
+    submission_type: z.enum(['online_upload', 'online_text_entry', 'online_url']).describe('Canvas submission type.'),
+    file_ids: z.array(z.number().int().positive()).max(20).optional().describe('Pre-uploaded Canvas file IDs (from canvas_upload_file) for online_upload.'),
+    file_paths: z.array(z.string().min(1)).max(10).optional().describe('Absolute local file paths to upload and attach for online_upload.'),
+    body: z.string().min(1).optional().describe('Submission HTML/text body for online_text_entry.'),
+    url: z.string().min(1).optional().describe('Submission URL for online_url.'),
+    comment: z.string().max(4000).optional().describe('Optional submission comment for the instructor.'),
+    allow_resubmit: z.boolean().optional().describe('Allow overwriting an existing submission (default false).'),
+    confirm: z.boolean().optional().describe('Must be true after explicit user confirmation.'),
+  },
+  annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+}, safe(async options => jsonResult(await submitCanvasAssignment(options))));
+
+server.registerTool('canvas_reply_discussion', {
+  title: 'Post a reply to a Canvas discussion topic',
+  description: 'Post a top-level entry or threaded reply to a Canvas course discussion topic. Visible to course participants immediately. Requires profile write mode "standard" and confirm: true.',
+  inputSchema: {
+    course_id: z.number().int().positive().describe('Canvas course ID.'),
+    topic_id: z.number().int().positive().describe('Canvas discussion topic ID.'),
+    entry_id: z.number().int().positive().optional().describe('Optional parent entry ID for a nested reply.'),
+    message: z.string().min(1).max(20000).describe('Reply text or simple HTML.'),
+    confirm: z.boolean().optional().describe('Must be true after explicit user confirmation.'),
+  },
+  annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+}, safe(async options => jsonResult(await replyCanvasDiscussion(options))));
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;

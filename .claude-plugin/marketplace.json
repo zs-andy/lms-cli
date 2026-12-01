@@ -5,13 +5,13 @@
     "url": "https://github.com/zs-andy"
   },
   "metadata": {
-    "description": "Multi-school Canvas / Blackboard learning assistant for Claude Code."
+    "description": "Multi-school Canvas / Blackboard / Moodle learning assistant for Claude Code."
   },
   "plugins": [
     {
       "name": "lms-cli",
       "source": "./plugins/lms-cli-claude",
-      "description": "Read-only Canvas / Blackboard courses, announcements, assignments, feedback and schedules across schools, via the lms CLI's MCP server.",
+      "description": "Default-read-only Canvas / Blackboard / Moodle courses, announcements, assignments, feedback, downloads, and opt-in audited uploads/submissions across schools via lms MCP.",
       "category": "productivity"
     }
   ]

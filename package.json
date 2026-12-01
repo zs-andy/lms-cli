@@ -1,7 +1,7 @@
 {
   "name": "lms-cli",
   "version": "0.4.7",
-  "description": "Multi-school Canvas / Blackboard CLI and Agent tools with read-only MCP and local sign-in",
+  "description": "Multi-school Canvas / Blackboard / Moodle CLI and default-read-only MCP server with local sign-in and opt-in audited writes",
   "type": "module",
   "license": "MIT",
   "author": "LMS CLI contributors",
@@ -17,6 +17,7 @@
     "lms",
     "canvas",
     "blackboard",
+    "moodle",
     "education",
     "mcp",
     "multi-school"
@@ -32,6 +33,7 @@
     "bin",
     "dist",
     "plugins/lms-cli",
+    "plugins/lms-cli-claude",
     "scripts/launchers",
     "docs",
     "vendor/*/LICENSE",
@@ -83,7 +85,8 @@
     "typescript": "5.9.2"
   },
   "overrides": {
-    "minimatch@>=7 <11.0.1": "11.0.1"
+    "minimatch@>=7 <11.0.1": "11.0.1",
+    "cross-spawn@>=7.0.0 <7.1.0": "7.1.2"
   },
   "build": {
     "appId": "org.lmscli.authorization",

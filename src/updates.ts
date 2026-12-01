@@ -138,7 +138,7 @@ async function latestRelease(fetcher: typeof fetch | undefined, current: string)
 
 export function inspectRelease(data: unknown, current = VERSION, platform = process.platform, arch = process.arch): UpdateInfo {
   const base = { current, checkedAt: new Date().toISOString(), releaseUrl: RELEASES_URL };
-  if (data === null) return { ...base, status: 'no-release', message: '尚无可用的稳定版 Release；不会安装预览版或同名 npm 包。' };
+  if (data === null) return { ...base, status: 'no-release', message: 'No stable GitHub release is available yet; prereleases and third-party packages are not installed.' };
   const release = data as Record<string, unknown>;
   const tag = release?.tag_name;
   if (typeof tag !== 'string' || !/^v\d/.test(tag) || !parseVersion(tag) || release.draft !== false || release.prerelease !== false || parseVersion(tag)!.pre.length || !Array.isArray(release.assets)) throw new Error('Invalid release metadata');
@@ -152,17 +152,17 @@ export function inspectRelease(data: unknown, current = VERSION, platform = proc
   return {
     ...base, latest, releaseUrl, status,
     ...(asset && checksum ? { asset: { name: asset.name, url: asset.browser_download_url }, checksumUrl: checksum.browser_download_url } : {}),
-    message: status === 'available' ? `发现新版本 ${latest}。运行 lms update 查看并确认升级；账号配置和凭据会保留。${asset && checksum ? '' : ' 当前系统的自包含安装包或校验和尚未发布，请查看 Release。'}`
-      : status === 'ahead' ? '当前版本比已发布稳定版更新，不会自动降级。' : '当前已是最新稳定版。',
+    message: status === 'available' ? `New version ${latest} is available. Run \`lms update\` to review and confirm upgrading; profiles and credentials are preserved.${asset && checksum ? '' : ' A matching standalone archive or checksum for this platform is not yet published; see the release page.'}`
+      : status === 'ahead' ? 'Current version is ahead of the latest stable release; automatic downgrade is not performed.' : 'You are running the latest stable version.',
   };
 }
 
 export async function checkForUpdates(options: { automatic?: boolean; fetcher?: typeof fetch; current?: string } = {}): Promise<UpdateInfo> {
   const current = options.current ?? VERSION;
   const base = { current, checkedAt: new Date().toISOString(), releaseUrl: RELEASES_URL };
-  if (options.automatic && process.env.LMS_UPDATE_CHECK === '0') return { ...base, status: 'disabled', message: '已通过 LMS_UPDATE_CHECK=0 关闭自动更新检查。' };
+  if (options.automatic && process.env.LMS_UPDATE_CHECK === '0') return { ...base, status: 'disabled', message: 'Automatic update checks are disabled via LMS_UPDATE_CHECK=0.' };
   try { return inspectRelease(await latestRelease(options.fetcher, current), current); }
-  catch { return { ...base, status: 'unavailable', message: '暂时无法检查更新（网络、限流或发布信息不可用）。现有查询不受影响；可稍后运行 lms update --check 重试。' }; }
+  catch { return { ...base, status: 'unavailable', message: 'Update check is temporarily unavailable (network, rate limit, or release metadata error). Normal queries are unaffected; retry later with `lms update --check`.' }; }
 }
 
 /**

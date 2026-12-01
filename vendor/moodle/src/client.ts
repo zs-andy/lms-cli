@@ -1,14 +1,20 @@
+import { createHash } from 'node:crypto';
+import { open } from 'node:fs/promises';
+import { basename, isAbsolute } from 'node:path';
+
 /**
- * Minimal, strictly read-only Moodle LMS client.
+ * Moodle LMS client with explicit read and opt-in write allowlists.
  *
- * Supports two authentication modes against the exact configured HTTPS origin:
+ * Supports two authentication modes against the exact configured HTTPS base URL
+ * (root origin or clean deployment subpath such as `https://school.edu/moodle`):
  *  1. Moodle Web Service REST token (`MOODLE_API_TOKEN`) sent in the POST body
- *     to `/webservice/rest/server.php` (never placed in URL query strings).
- *  2. Authenticated browser session cookie (`MOODLE_COOKIE`, e.g. `MoodleSession`)
- *     using `/my/` to resolve the in-memory `sesskey` and calling read-only
+ *     to `/webservice/rest/server.php` and `/webservice/upload.php` (never placed in URL query strings).
+ *  2. Authenticated browser session cookie (`MOODLE_COOKIE`, e.g. `MoodleSession*`)
+ *     using `/my/` to resolve the in-memory `sesskey` and calling reviewed
  *     Moodle AJAX webservice functions via `/lib/ajax/service.php`.
  *
- * Only functions explicitly listed in `ALLOWED_READ_FUNCTIONS` may be called.
+ * Read operations only allow `ALLOWED_READ_FUNCTIONS`. Remote writes require
+ * explicit `writeMode` opt-in (`draft` or `standard`) and only allow `ALLOWED_WRITE_FUNCTIONS`.
  */
 
 export const ALLOWED_READ_FUNCTIONS = new Set<string>([
@@ -24,11 +30,26 @@ export const ALLOWED_READ_FUNCTIONS = new Set<string>([
   'gradereport_user_get_grade_items',
 ]);
 
+export const ALLOWED_WRITE_FUNCTIONS = new Set<string>([
+  'mod_assign_save_submission',
+  'mod_assign_submit_for_grading',
+  'mod_forum_add_discussion_post',
+]);
+
+export type MoodleWriteMode = 'readonly' | 'draft' | 'standard';
+
 export type MoodleErrorCode =
   | 'AUTH_REQUIRED'
   | 'FORBIDDEN'
   | 'NOT_FOUND'
   | 'TOOL_NOT_ALLOWED'
+  | 'WRITES_DISABLED'
+  | 'CONFIRMATION_REQUIRED'
+  | 'UPLOAD_INPUT'
+  | 'UPLOAD_NOT_FOUND'
+  | 'UPLOAD_LIMIT'
+  | 'UPLOAD_FAILED'
+  | 'UPLOAD_UNSUPPORTED'
   | 'BAD_INPUT'
   | 'UPSTREAM_FAILED';
 
@@ -47,6 +68,8 @@ export interface MoodleClientOptions {
   token?: string;
   cookie?: string;
   userAgent?: string;
+  writeMode?: MoodleWriteMode;
+  maxUploadBytes?: number;
   fetcher?: typeof fetch;
   timeoutMs?: number;
   maxResponseBytes?: number;
@@ -210,9 +233,64 @@ export function parseMoodleDashboard(html: string): CookieSessionState | null {
   return { sesskey: sesskeyMatch[1], userid, sitename };
 }
 
+const RESERVED_SUBPATH_SEGMENTS = new Set([
+  'login', 'logout', 'auth', 'sso', 'saml', 'adfs', 'oidc', 'oauth',
+  'my', 'course', 'courses', 'mod', 'admin', 'webservice', 'lib', 'api',
+  'user', 'users', 'files', 'pluginfile.php', 'draftfile.php',
+]);
+
+const SAFE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
+const DEFAULT_MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
+
+function parseMoodleBaseUrl(input: string): { baseUrl: string; baseOrigin: string; basePath: string } {
+  const trimmed = input.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f\\]/.test(trimmed)) {
+    throw new MoodleError('BAD_INPUT', 'Invalid Moodle base URL.');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new MoodleError('BAD_INPUT', 'Invalid Moodle base URL.');
+  }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new MoodleError('BAD_INPUT', 'Moodle base URL must be an HTTPS URL with no query, fragment, or credentials.');
+  }
+  const schemeEnd = trimmed.indexOf('://');
+  const afterHost = trimmed.slice(schemeEnd + 3);
+  const slashIdx = afterHost.indexOf('/');
+  const rawPath = slashIdx >= 0 ? afterHost.slice(slashIdx) : '/';
+  if (/(?:^|\/)\.\.?(?:\/|$)|%2e|%2f|\/\//i.test(rawPath)) {
+    throw new MoodleError('BAD_INPUT', 'Moodle subpath must not contain traversal or empty segments.');
+  }
+  const basePath = parsed.pathname.replace(/\/+$/, '');
+  if (basePath) {
+    if (basePath.length > 128) throw new MoodleError('BAD_INPUT', 'Moodle subpath is too long.');
+    const segments = basePath.slice(1).split('/');
+    if (segments.length > 3 || segments.some(seg => !SAFE_SEGMENT.test(seg))) {
+      throw new MoodleError('BAD_INPUT', 'Moodle subpath must be 1–3 simple path segments (for example, /moodle).');
+    }
+    if (RESERVED_SUBPATH_SEGMENTS.has(segments[0]!.toLowerCase())) {
+      throw new MoodleError('BAD_INPUT', 'Use the Moodle site root URL, not a login, course, or webservice path.');
+    }
+  }
+  return { baseUrl: `${parsed.origin}${basePath}`, baseOrigin: parsed.origin, basePath };
+}
+
+function parseWriteMode(raw?: string): MoodleWriteMode {
+  const norm = (raw ?? 'readonly').trim().toLowerCase();
+  if (norm === 'draft') return 'draft';
+  if (norm === 'standard' || norm === '1' || norm === 'true') return 'standard';
+  return 'readonly';
+}
+
 export class MoodleClient {
+  readonly baseUrl: string;
   readonly baseOrigin: string;
+  readonly basePath: string;
   readonly mode: 'token' | 'cookie';
+  readonly writeMode: MoodleWriteMode;
+  readonly maxUploadBytes: number;
   private readonly token?: string;
   private readonly cookie?: string;
   private readonly userAgent?: string;
@@ -223,19 +301,17 @@ export class MoodleClient {
   private cachedCookieSession: CookieSessionState | null = null;
 
   constructor(options: MoodleClientOptions) {
-    let parsed: URL;
-    try {
-      parsed = new URL(options.baseUrl);
-    } catch {
-      throw new MoodleError('BAD_INPUT', 'Invalid Moodle base URL.');
-    }
-    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash) {
-      throw new MoodleError('BAD_INPUT', 'Moodle base URL must be an HTTPS origin with no path, query, or credentials.');
-    }
-    this.baseOrigin = parsed.origin;
+    const { baseUrl, baseOrigin, basePath } = parseMoodleBaseUrl(options.baseUrl);
+    this.baseUrl = baseUrl;
+    this.baseOrigin = baseOrigin;
+    this.basePath = basePath;
     this.token = options.token?.trim() || undefined;
     this.cookie = options.cookie?.trim() || undefined;
     this.userAgent = options.userAgent?.trim() || undefined;
+    this.writeMode = options.writeMode ?? parseWriteMode(process.env.MOODLE_ALLOW_WRITES);
+    const envMaxUpload = Number(process.env.MOODLE_MAX_UPLOAD_BYTES ?? '');
+    this.maxUploadBytes = options.maxUploadBytes
+      ?? (Number.isSafeInteger(envMaxUpload) && envMaxUpload > 0 && envMaxUpload <= 512 * 1024 * 1024 ? envMaxUpload : DEFAULT_MAX_UPLOAD_BYTES);
     if (this.token) {
       this.mode = 'token';
     } else if (this.cookie) {
@@ -256,16 +332,48 @@ export class MoodleClient {
       token: process.env.MOODLE_API_TOKEN,
       cookie: process.env.MOODLE_COOKIE,
       userAgent: process.env.MOODLE_USER_AGENT,
+      writeMode: parseWriteMode(process.env.MOODLE_ALLOW_WRITES),
       fetcher,
     });
   }
 
+  private assertWrites(requiredTier: 'draft' | 'standard'): void {
+    if (this.writeMode === 'readonly') {
+      throw new MoodleError('WRITES_DISABLED', 'Moodle remote writes are disabled for this profile.');
+    }
+    if (requiredTier === 'standard' && this.writeMode === 'draft') {
+      throw new MoodleError('WRITES_DISABLED', 'This Moodle operation requires standard write permission (profile is in draft mode).');
+    }
+  }
+
   private sameOriginUrl(path: string): URL {
-    const url = new URL(path, this.baseOrigin);
-    if (url.protocol !== 'https:' || url.origin !== this.baseOrigin || url.username || url.password) {
-      throw new MoodleError('BAD_INPUT', 'Refusing a Moodle request outside the configured HTTPS origin.');
+    const prefixed = `${this.basePath}${path.startsWith('/') ? path : `/${path}`}`;
+    const url = new URL(prefixed, this.baseOrigin);
+    if (
+      url.protocol !== 'https:' ||
+      url.origin !== this.baseOrigin ||
+      url.username ||
+      url.password ||
+      (this.basePath && url.pathname !== this.basePath && !url.pathname.startsWith(`${this.basePath}/`))
+    ) {
+      throw new MoodleError('BAD_INPUT', 'Refusing a Moodle request outside the configured HTTPS base URL.');
     }
     return url;
+  }
+
+  private sanitizeSameSiteFileUrl(raw: unknown): string | undefined {
+    if (typeof raw !== 'string' || !raw) return undefined;
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol !== 'https:' || parsed.origin !== this.baseOrigin || parsed.username || parsed.password) return undefined;
+      if (this.basePath && !parsed.pathname.startsWith(`${this.basePath}/`)) return undefined;
+      const rel = this.basePath ? parsed.pathname.slice(this.basePath.length) : parsed.pathname;
+      if (!/^\/(?:webservice\/)?pluginfile\.php\//.test(rel) && !rel.startsWith('/draftfile.php/')) return undefined;
+      parsed.searchParams.delete('token');
+      return parsed.toString();
+    } catch {
+      return undefined;
+    }
   }
 
   private async readBoundedText(response: Response): Promise<string> {
@@ -341,6 +449,21 @@ export class MoodleClient {
       throw new MoodleError('TOOL_NOT_ALLOWED', `Moodle function "${wsfunction}" is not on the reviewed read-only allowlist.`);
     }
 
+    if (this.mode === 'token') {
+      return this.callRestToken<T>(wsfunction, args);
+    }
+    return this.callAjaxCookie<T>(wsfunction, args);
+  }
+
+  async callWriteFunction<T = unknown>(
+    wsfunction: string,
+    args: Record<string, unknown> = {},
+    requiredTier: 'draft' | 'standard' = 'standard',
+  ): Promise<T> {
+    this.assertWrites(requiredTier);
+    if (!ALLOWED_WRITE_FUNCTIONS.has(wsfunction)) {
+      throw new MoodleError('TOOL_NOT_ALLOWED', `Moodle write function "${wsfunction}" is not on the reviewed write allowlist.`);
+    }
     if (this.mode === 'token') {
       return this.callRestToken<T>(wsfunction, args);
     }
@@ -498,7 +621,7 @@ export class MoodleClient {
         username: typeof data.username === 'string' ? data.username : undefined,
         fullname: typeof data.fullname === 'string' ? data.fullname : undefined,
         sitename: typeof data.sitename === 'string' ? data.sitename : undefined,
-        siteurl: this.baseOrigin,
+        siteurl: this.baseUrl,
         release: typeof data.release === 'string' ? data.release : undefined,
         version: typeof data.version === 'string' ? data.version : undefined,
         lang: typeof data.lang === 'string' ? data.lang : undefined,
@@ -511,7 +634,7 @@ export class MoodleClient {
     this.cachedSiteInfo = {
       userid: session.userid,
       sitename: session.sitename,
-      siteurl: this.baseOrigin,
+      siteurl: this.baseUrl,
       auth_mode: 'cookie',
     };
     return this.cachedSiteInfo;
@@ -552,7 +675,7 @@ export class MoodleClient {
       start_at: unixToIso(c.startdate),
       end_at: unixToIso(c.enddate),
       visible: c.visible === undefined ? true : Boolean(c.visible),
-      url: Number.isSafeInteger(Number(c.id)) ? `${this.baseOrigin}/course/view.php?id=${Number(c.id)}` : undefined,
+      url: Number.isSafeInteger(Number(c.id)) ? `${this.baseUrl}/course/view.php?id=${Number(c.id)}` : undefined,
     }));
 
     return { courses, count: courses.length, classification, truncated };
@@ -578,6 +701,7 @@ export class MoodleClient {
               filename: typeof item.filename === 'string' ? item.filename : undefined,
               filesize: typeof item.filesize === 'number' ? item.filesize : undefined,
               mimetype: typeof item.mimetype === 'string' ? item.mimetype : undefined,
+              file_url: this.sanitizeSameSiteFileUrl(item.fileurl),
               modified_at: unixToIso(item.timemodified),
             })),
         }));
@@ -611,7 +735,7 @@ export class MoodleClient {
           allow_submissions_from: unixToIso(item.allowsubmissionsfromdate),
           modified_at: unixToIso(item.timemodified),
           intro: stripHtml(item.intro, 1200) || undefined,
-          url: typeof item.cmid === 'number' ? `${this.baseOrigin}/mod/assign/view.php?id=${item.cmid}` : undefined,
+          url: typeof item.cmid === 'number' ? `${this.baseUrl}/mod/assign/view.php?id=${item.cmid}` : undefined,
         });
       }
     }
@@ -678,7 +802,7 @@ export class MoodleClient {
       name: typeof f.name === 'string' ? f.name : '',
       type: typeof f.type === 'string' ? f.type : undefined,
       intro: stripHtml(f.intro, 800) || undefined,
-      url: typeof f.cmid === 'number' ? `${this.baseOrigin}/mod/forum/view.php?id=${f.cmid}` : undefined,
+      url: typeof f.cmid === 'number' ? `${this.baseUrl}/mod/forum/view.php?id=${f.cmid}` : undefined,
     }));
     return { forums, count: forums.length, truncated: Array.isArray(rows) && rows.length > 100 };
   }
@@ -699,7 +823,7 @@ export class MoodleClient {
       pinned: Boolean(d.pinned),
       message: stripHtml(d.message, 4000) || undefined,
       url: Number.isSafeInteger(Number(d.discussion ?? d.id))
-        ? `${this.baseOrigin}/mod/forum/discuss.php?d=${Number(d.discussion ?? d.id)}`
+        ? `${this.baseUrl}/mod/forum/discuss.php?d=${Number(d.discussion ?? d.id)}`
         : undefined,
     }));
     return { forum_id: forumId, discussions, count: discussions.length, truncated: rows.length >= perpage };
@@ -763,6 +887,384 @@ export class MoodleClient {
       truncated: newsForums.length > selected.length,
       partial: failedForums.length > 0,
       failed_forums: failedForums,
+    };
+  }
+
+  /**
+   * Fetch an authenticated Moodle pluginfile response.
+   * Token mode sends the token in POST form body (never in URL query string);
+   * cookie mode sends Cookie on same-origin hops only and strips credentials on external redirects.
+   */
+  async downloadFileResponse(fileUrl: string, signal = AbortSignal.timeout(300_000)): Promise<Response> {
+    const clean = this.sanitizeSameSiteFileUrl(fileUrl);
+    if (!clean) {
+      throw new MoodleError('BAD_INPUT', 'DOWNLOAD_INPUT: file_url must be a same-site HTTPS Moodle pluginfile URL.');
+    }
+    const target = new URL(clean);
+    const rel = this.basePath ? target.pathname.slice(this.basePath.length) : target.pathname;
+    if (this.mode === 'token' && rel.startsWith('/pluginfile.php/')) {
+      target.pathname = `${this.basePath}/webservice${rel}`;
+    } else if (this.mode === 'cookie' && rel.startsWith('/webservice/pluginfile.php/')) {
+      target.pathname = `${this.basePath}${rel.slice('/webservice'.length)}`;
+    }
+
+    let currentUrl = target.toString();
+    for (let hop = 0; hop < 5; hop++) {
+      const next = new URL(currentUrl);
+      if (next.protocol !== 'https:' || next.username || next.password) {
+        throw new MoodleError('BAD_INPUT', 'DOWNLOAD_INVALID: Refusing insecure redirect during file download.');
+      }
+      const sameOrigin = next.origin === this.baseOrigin;
+      const sameSite = sameOrigin && (!this.basePath || next.pathname === this.basePath || next.pathname.startsWith(`${this.basePath}/`));
+      const relPath = sameSite && this.basePath ? next.pathname.slice(this.basePath.length) : next.pathname;
+      if (sameSite && /^\/(?:login|logout|auth\/|saml|sso)(\/|$)/i.test(relPath)) {
+        throw new MoodleError('AUTH_REQUIRED', 'Moodle redirected download to sign-in.');
+      }
+
+      let res: Response;
+      if (hop === 0 && this.mode === 'token' && sameSite) {
+        const body = new URLSearchParams({ token: this.token! });
+        res = await this.fetcher(next, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+            ...(this.userAgent ? { 'User-Agent': this.userAgent } : {}),
+          },
+          body: body.toString(),
+          redirect: 'manual',
+          signal,
+        });
+      } else {
+        const headers: Record<string, string> = {};
+        if (sameSite && this.mode === 'cookie' && this.cookie) {
+          headers.Cookie = this.cookie;
+          if (this.userAgent) headers['User-Agent'] = this.userAgent;
+        }
+        res = await this.fetcher(next, {
+          method: 'GET',
+          headers,
+          redirect: 'manual',
+          signal,
+        });
+      }
+
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get('location');
+        await res.body?.cancel().catch(() => {});
+        if (!location) throw new MoodleError('UPSTREAM_FAILED', 'DOWNLOAD_INVALID: Redirect missing Location header.');
+        currentUrl = new URL(location, next).toString();
+        continue;
+      }
+      if (res.status === 401) {
+        await res.body?.cancel().catch(() => {});
+        throw new MoodleError('AUTH_REQUIRED', 'Moodle rejected file download credentials (401).');
+      }
+      if (res.status === 403) {
+        await res.body?.cancel().catch(() => {});
+        throw new MoodleError('FORBIDDEN', 'Moodle denied access to this file (403).');
+      }
+      if (res.status === 404) {
+        await res.body?.cancel().catch(() => {});
+        throw new MoodleError('NOT_FOUND', 'Moodle file not found (404).');
+      }
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {});
+        throw new MoodleError('UPSTREAM_FAILED', `Moodle download returned HTTP ${res.status}.`);
+      }
+      return res;
+    }
+    throw new MoodleError('UPSTREAM_FAILED', 'DOWNLOAD_INVALID: Too many redirects while downloading file.');
+  }
+
+  /** Upload a local file into the signed-in user's private Moodle draft area (not visible to instructors). */
+  async uploadDraftFile(options: {
+    file_path: string;
+    itemid?: number;
+    filename?: string;
+    repo_id?: number;
+  }) {
+    this.assertWrites('draft');
+    if (!options.file_path || !isAbsolute(options.file_path)) {
+      throw new MoodleError('UPLOAD_INPUT', 'file_path must be an absolute local file path.');
+    }
+    if (options.filename && (options.filename === '.' || options.filename === '..' || basename(options.filename) !== options.filename || /[/\\]/.test(options.filename))) {
+      throw new MoodleError('UPLOAD_INPUT', 'filename must not contain directory separators.');
+    }
+    let handle;
+    try {
+      handle = await open(options.file_path, 'r');
+    } catch {
+      throw new MoodleError('UPLOAD_NOT_FOUND', 'Local file does not exist or cannot be read.');
+    }
+    let bytes: Buffer<ArrayBuffer>;
+    try {
+      const info = await handle.stat();
+      if (!info.isFile()) throw new MoodleError('UPLOAD_INPUT', 'Only regular local files can be uploaded.');
+      if (info.size <= 0) throw new MoodleError('UPLOAD_INPUT', 'Cannot upload an empty file.');
+      if (info.size > this.maxUploadBytes) {
+        throw new MoodleError('UPLOAD_LIMIT', `File size (${info.size}) exceeds max upload bytes (${this.maxUploadBytes}).`);
+      }
+      bytes = await handle.readFile();
+      if (bytes.byteLength <= 0) throw new MoodleError('UPLOAD_INPUT', 'Cannot upload an empty file.');
+      if (bytes.byteLength > this.maxUploadBytes) {
+        throw new MoodleError('UPLOAD_LIMIT', `File size (${bytes.byteLength}) exceeds max upload bytes (${this.maxUploadBytes}).`);
+      }
+    } finally {
+      await handle.close().catch(() => {});
+    }
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const uploadName = (options.filename ?? basename(options.file_path)).normalize('NFC').replace(/[\x00-\x1f\x7f/\\]/g, '_');
+    const requestedItemId = options.itemid ?? 0;
+
+    if (this.mode === 'token') {
+      const url = this.sameOriginUrl('/webservice/upload.php');
+      const form = new FormData();
+      form.append('token', this.token!);
+      form.append('filearea', 'draft');
+      form.append('itemid', String(requestedItemId));
+      form.append('filepath', '/');
+      form.append('file_1', new Blob([bytes]), uploadName);
+
+      const res = await this.fetcher(url, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          ...(this.userAgent ? { 'User-Agent': this.userAgent } : {}),
+        },
+        body: form,
+        redirect: 'manual',
+        signal: AbortSignal.timeout(300_000),
+      });
+      if (res.status >= 300 && res.status < 400 || res.status === 401) {
+        await res.body?.cancel().catch(() => {});
+        throw new MoodleError('AUTH_REQUIRED', 'Moodle rejected the draft upload credentials.');
+      }
+      if (res.status === 403) {
+        await res.body?.cancel().catch(() => {});
+        throw new MoodleError('FORBIDDEN', 'Moodle denied draft file upload (403).');
+      }
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {});
+        throw new MoodleError('UPLOAD_FAILED', `Moodle upload endpoint returned HTTP ${res.status}.`);
+      }
+      const raw = await this.readBoundedText(res);
+      let parsed: unknown;
+      try { parsed = JSON.parse(raw); } catch {
+        throw new MoodleError('UPLOAD_FAILED', 'Moodle upload endpoint returned non-JSON.');
+      }
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && ('error' in parsed || 'errorcode' in parsed || 'exception' in parsed)) {
+        const err = parsed as { errorcode?: string; error?: string; message?: string };
+        throw classifyMoodleException(err.errorcode, err.message ?? err.error);
+      }
+      const first = (Array.isArray(parsed) ? parsed[0] : parsed) as Record<string, unknown> | undefined;
+      const itemid = Number(first?.itemid ?? requestedItemId);
+      if (!Number.isSafeInteger(itemid) || itemid <= 0) {
+        throw new MoodleError('UPLOAD_FAILED', 'Moodle did not return a valid draft itemid.');
+      }
+      return {
+        itemid,
+        filename: String(first?.filename ?? uploadName),
+        filepath: String(first?.filepath ?? '/'),
+        filesize: Number(first?.filesize ?? bytes.byteLength),
+        sha256,
+        auth_mode: 'token' as const,
+        uploaded_at: new Date().toISOString(),
+        note: 'Uploaded to your private Moodle draft area (not visible to instructors until attached via moodle_save_assignment_draft / moodle_submit_assignment).',
+      };
+    }
+
+    // Cookie mode: upload to repository_ajax.php with in-memory sesskey.
+    const session = await this.ensureCookieSession();
+    const url = this.sameOriginUrl('/repository/repository_ajax.php?action=upload');
+    const form = new FormData();
+    form.append('sesskey', session.sesskey);
+    form.append('itemid', String(requestedItemId));
+    form.append('repo_id', String(options.repo_id ?? 4));
+    form.append('savepath', '/');
+    form.append('title', uploadName);
+    form.append('repo_upload_file', new Blob([bytes]), uploadName);
+
+    const res = await this.fetcher(url, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+        Cookie: this.cookie!,
+        ...(this.userAgent ? { 'User-Agent': this.userAgent } : {}),
+      },
+      body: form,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(300_000),
+    });
+    if (res.status >= 300 && res.status < 400 || res.status === 401) {
+      this.cachedCookieSession = null;
+      await res.body?.cancel().catch(() => {});
+      throw new MoodleError('AUTH_REQUIRED', 'Moodle rejected cookie session during draft upload.');
+    }
+    if (res.status === 403) {
+      await res.body?.cancel().catch(() => {});
+      throw new MoodleError('FORBIDDEN', 'Moodle denied repository draft upload (403).');
+    }
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      throw new MoodleError('UPLOAD_FAILED', `Moodle repository upload returned HTTP ${res.status}.`);
+    }
+    const raw = await this.readBoundedText(res);
+    let parsed: Record<string, unknown>;
+    try { parsed = JSON.parse(raw) as Record<string, unknown>; } catch {
+      throw new MoodleError('UPLOAD_FAILED', 'Moodle repository upload returned non-JSON.');
+    }
+    if (parsed.error || parsed.errorcode || parsed.exception) {
+      throw classifyMoodleException(
+        typeof parsed.errorcode === 'string' ? parsed.errorcode : undefined,
+        typeof parsed.error === 'string' ? parsed.error : typeof parsed.message === 'string' ? parsed.message : undefined,
+      );
+    }
+    const itemid = Number(parsed.id ?? parsed.itemid ?? requestedItemId);
+    if (!Number.isSafeInteger(itemid) || itemid <= 0) {
+      throw new MoodleError('UPLOAD_FAILED', 'Moodle repository upload did not return a draft itemid. Provide a valid itemid or use token mode.');
+    }
+    return {
+      itemid,
+      filename: String(parsed.file ?? uploadName),
+      filepath: '/',
+      filesize: bytes.byteLength,
+      sha256,
+      auth_mode: 'cookie' as const,
+      uploaded_at: new Date().toISOString(),
+      note: 'Uploaded to your private Moodle draft area (not visible to instructors until attached via moodle_save_assignment_draft / moodle_submit_assignment).',
+    };
+  }
+
+  /** Save text and/or draft files onto a Moodle assignment via mod_assign_save_submission. */
+  async saveAssignmentDraft(options: {
+    assignment_id: number;
+    text?: string;
+    text_format?: number;
+    draft_itemid?: number;
+    file_paths?: string[];
+  }) {
+    this.assertWrites('draft');
+    const uploadedFiles: Array<Awaited<ReturnType<MoodleClient['uploadDraftFile']>>> = [];
+    let resolvedItemId = options.draft_itemid;
+
+    if (options.file_paths?.length) {
+      for (const filePath of options.file_paths) {
+        const uploaded = await this.uploadDraftFile({
+          file_path: filePath,
+          ...(resolvedItemId ? { itemid: resolvedItemId } : {}),
+        });
+        resolvedItemId = uploaded.itemid;
+        uploadedFiles.push(uploaded);
+      }
+    }
+
+    if (!options.text?.trim() && !resolvedItemId) {
+      throw new MoodleError('BAD_INPUT', 'Provide text, draft_itemid, and/or file_paths to save a Moodle assignment draft.');
+    }
+
+    const plugindata: Record<string, unknown> = {};
+    if (options.text?.trim()) {
+      plugindata.onlinetext_editor = {
+        text: options.text,
+        format: options.text_format ?? 1,
+        itemid: 0,
+      };
+    }
+    if (resolvedItemId) {
+      plugindata.files_filemanager = resolvedItemId;
+    }
+
+    const warnings = await this.callWriteFunction<Array<Record<string, unknown>>>(
+      'mod_assign_save_submission',
+      { assignmentid: options.assignment_id, plugindata },
+      'draft',
+    );
+    return {
+      saved: true,
+      assignment_id: options.assignment_id,
+      draft_itemid: resolvedItemId ?? null,
+      uploaded_files: uploadedFiles,
+      warnings: Array.isArray(warnings) ? warnings : [],
+      saved_at: new Date().toISOString(),
+      note: 'Assignment submission saved. If the assignment uses draft mode, call moodle_submit_assignment with confirm: true to finalize for grading.',
+    };
+  }
+
+  /** Finalize a Moodle assignment submission via mod_assign_submit_for_grading (with optional save first). */
+  async submitAssignment(options: {
+    assignment_id: number;
+    text?: string;
+    text_format?: number;
+    draft_itemid?: number;
+    file_paths?: string[];
+    accept_submission_statement?: boolean;
+    confirm?: boolean;
+  }) {
+    this.assertWrites('standard');
+    if (options.confirm !== true) {
+      throw new MoodleError('CONFIRMATION_REQUIRED', 'Submission refused because confirm was not true.');
+    }
+
+    let draftResult: Awaited<ReturnType<MoodleClient['saveAssignmentDraft']>> | undefined;
+    if (options.text?.trim() || options.draft_itemid || options.file_paths?.length) {
+      draftResult = await this.saveAssignmentDraft({
+        assignment_id: options.assignment_id,
+        text: options.text,
+        text_format: options.text_format,
+        draft_itemid: options.draft_itemid,
+        file_paths: options.file_paths,
+      });
+    }
+
+    const warnings = await this.callWriteFunction<Array<Record<string, unknown>>>(
+      'mod_assign_submit_for_grading',
+      {
+        assignmentid: options.assignment_id,
+        acceptsubmissionstatement: options.accept_submission_statement !== false ? 1 : 0,
+      },
+      'standard',
+    );
+
+    return {
+      submitted: true,
+      assignment_id: options.assignment_id,
+      draft_itemid: draftResult?.draft_itemid ?? options.draft_itemid ?? null,
+      uploaded_files: draftResult?.uploaded_files ?? [],
+      warnings: Array.isArray(warnings) ? warnings : [],
+      submitted_at: new Date().toISOString(),
+    };
+  }
+
+  /** Post a reply to a Moodle forum discussion post via mod_forum_add_discussion_post. */
+  async replyDiscussion(options: {
+    post_id: number;
+    subject: string;
+    message: string;
+    confirm?: boolean;
+  }) {
+    this.assertWrites('standard');
+    if (options.confirm !== true) {
+      throw new MoodleError('CONFIRMATION_REQUIRED', 'Forum reply refused because confirm was not true.');
+    }
+    if (!options.subject?.trim() || !options.message?.trim()) {
+      throw new MoodleError('BAD_INPUT', 'Both subject and message are required for a Moodle forum reply.');
+    }
+    const data = await this.callWriteFunction<{ postid?: number; warnings?: Array<Record<string, unknown>> }>(
+      'mod_forum_add_discussion_post',
+      {
+        postid: options.post_id,
+        subject: options.subject.trim(),
+        message: options.message,
+      },
+      'standard',
+    );
+    return {
+      posted: true,
+      parent_post_id: options.post_id,
+      post_id: data?.postid ?? null,
+      warnings: Array.isArray(data?.warnings) ? data.warnings : [],
+      created_at: new Date().toISOString(),
     };
   }
 }

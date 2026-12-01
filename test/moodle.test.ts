@@ -23,15 +23,20 @@ import { Vault } from '../src/vault.js';
 
 const origin = 'https://moodle.school.example.edu';
 
-test('Moodle client rejects insecure, subpath, or credential-bearing origins', () => {
+test('Moodle client accepts clean subpaths and rejects insecure, leaf-path, traversal, or credential-bearing URLs', () => {
   for (const bad of [
     'http://moodle.school.example.edu',
     'https://user:pass@moodle.school.example.edu',
-    'https://moodle.school.example.edu/moodle',
+    'https://moodle.school.example.edu/login',
+    'https://moodle.school.example.edu/my/',
+    'https://moodle.school.example.edu/moodle/../escape',
     'https://moodle.school.example.edu?wstoken=abc',
   ]) {
     assert.throws(() => new MoodleClient({ baseUrl: bad, token: 'synthetic-token' }), (e: MoodleError) => e.code === 'BAD_INPUT');
   }
+  const subpathClient = new MoodleClient({ baseUrl: 'https://moodle.school.example.edu/moodle/', token: 'synthetic-token' });
+  assert.equal(subpathClient.baseUrl, 'https://moodle.school.example.edu/moodle');
+  assert.equal(subpathClient.basePath, '/moodle');
   assert.throws(() => new MoodleClient({ baseUrl: origin }), (e: MoodleError) => e.code === 'AUTH_REQUIRED');
 });
 
@@ -248,7 +253,7 @@ test('Moodle cookie scoping, vault isolation, policy ownership, and runtime vali
   assert.ok(validated.validatedAt);
 });
 
-test('Moodle MCP server lists all 9 read-only tools offline without network or credentials', async () => {
+test('Moodle MCP server lists 9 read-only tools, 1 local download tool, and 4 reviewed write tools offline without credentials', async () => {
   const server = createServer(() => {
     throw new Error('Must not create client during tools/list');
   });
@@ -258,8 +263,12 @@ test('Moodle MCP server lists all 9 read-only tools offline without network or c
     await server.connect(z);
     await client.connect(a);
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 9);
-    assert(tools.every(tool => tool.annotations?.readOnlyHint === true));
+    assert.equal(tools.length, 14);
+    const readTools = tools.filter(tool => tool.annotations?.readOnlyHint === true);
+    assert.equal(readTools.length, 9);
+    assert(tools.some(t => t.name === 'moodle_download_file' && t.annotations?.readOnlyHint === false));
+    assert(tools.some(t => t.name === 'moodle_upload_draft_file' && t.annotations?.destructiveHint === false));
+    assert(tools.some(t => t.name === 'moodle_submit_assignment' && t.annotations?.destructiveHint === true));
   } finally {
     await client.close();
     await server.close();

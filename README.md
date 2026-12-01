@@ -4,7 +4,7 @@
 
 # lms-cli
 
-**Multi-school Canvas, Blackboard & Moodle CLI and read-only MCP server for Codex, Claude Code, and terminal workflows.**
+**Multi-school Canvas, Blackboard & Moodle CLI and default-read-only MCP server (with opt-in, audited upload & write workflows) for Codex, Claude Code, and terminal workflows.**
 
 [![CI](https://github.com/zs-andy/lms-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/zs-andy/lms-cli/actions/workflows/ci.yml)
 [![Security & CodeQL](https://github.com/zs-andy/lms-cli/actions/workflows/security.yml/badge.svg)](https://github.com/zs-andy/lms-cli/actions/workflows/security.yml)
@@ -12,7 +12,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-22%2B-339933.svg)](package.json)
 
-**English** | [简体中文](README.zh-CN.md) · [Compatibility](docs/COMPATIBILITY.md) · [Roadmap](docs/ROADMAP.md) · [Discussions](https://github.com/zs-andy/lms-cli/discussions)
+**English** | [简体中文](README.zh-CN.md) · [Compatibility](docs/COMPATIBILITY.md) · [Evolution Plan](docs/EVOLUTION.md) · [Roadmap](docs/ROADMAP.md) · [Discussions](https://github.com/zs-andy/lms-cli/discussions)
 
 </div>
 
@@ -24,9 +24,10 @@ Installation, school discovery, profile setup, and updates all happen directly i
 
 ## Highlights
 
-- **Multi-school & multi-platform**: Search official Canvas school directories, use built-in presets, or connect any school by HTTPS URL; isolate credentials, caches, and local todos per profile.
-- **Agent-ready via MCP**: First-class plugins for **Codex** (`plugins/lms-cli/`) and **Claude Code** (`plugins/lms-cli-claude/`), plus standard `lms mcp` stdio support for any MCP client.
-- **Strictly read-only by design**: Explicit tool allowlist and JSON Schema validation — never submits assignments, starts exams, sends messages, or mutates LMS data.
+- **CLI-first & harness-agnostic (zero plugin required)**: Any shell-capable third-party agent harness (OpenCode, Cline, Roo Code, Windsurf, Goose, Aider, Claude Code, Codex, Cursor, or custom loops) can self-discover and drive `lms` natively via `lms capabilities --compact`, `lms guide --mode cli`, cross-platform verbs (`lms courses`, `lms announcements`, `lms grades`, `lms calendar`, `lms todo`, `lms files`), single-process `lms batch`, and `--compact` JSON — with optional stdio `lms mcp` and Codex / Claude Code plugins when desired.
+- **Multi-school & multi-platform**: Search official Canvas school directories, paste any school/course URL (`lms setup --url` / `lms detect`), extend the data-driven school catalog (`src/data/schools.json` or `$LMS_HOME/schools.json`), or connect Moodle subpath deployments like `/moodle`.
+- **Bilingual sign-in GUI (EN / 中文)**: The isolated local sign-in window auto-detects OS locale and includes a live `EN / 中文` toggle while keeping all CLI/code strictly English.
+- **Read-only by default, opt-in tiered writes**: Every profile starts strictly `readonly`. Opt in locally per profile (`lms profiles writes <id> --mode draft|standard --yes`) to unlock audited file uploads, drafts, assignment submissions, and discussion replies with `--dry-run` SHA-256 preflight and mandatory `--confirm` / `confirm: true`. Quizzes, exams, and raw HTTP remain permanently disabled. See [docs/EVOLUTION.md](docs/EVOLUTION.md).
 - **Local-first security**: Sessions and local todos are encrypted on disk with keys managed by your OS keychain (`@napi-rs/keyring`); SHA-256 verified standalone releases with resumable updates.
 - **Deadline tracking & ICS export**: Track schedule/deadline changes spotted in announcements and export local todos to `.ics` calendars.
 
@@ -68,29 +69,37 @@ curl -fsSL --proto '=https' https://raw.githubusercontent.com/zs-andy/lms-cli/ma
 
 The installer downloads the matching self-contained archive from [GitHub Releases](https://github.com/zs-andy/lms-cli/releases), verifies `SHA256SUMS.txt`, and installs into your user directory with bundled Node.js — no admin rights, Node, npm, or Git required. Verified **Homebrew**, **Scoop**, and **Winget** manifests are also generated from `SHA256SUMS.txt` for each release (see [packaging/README.md](packaging/README.md)). For unsupported targets, see [building from source](docs/DEVELOPMENT.md).
 
-### 2. Discover & Connect Your School
+### 2. Connect Any University (0 → 1)
 
 ```sh
 lms setup
 ```
 
-Search by school name or domain, confirm the platform URL and time zone, connect Codex (optional), and complete school sign-in. Useful flags:
+Works for any school — preset or not:
+- Search by school name/domain, **or paste any course/dashboard URL straight from your browser** (e.g. `https://canvas.uni.edu/courses/123`, `https://learn.uni.edu/ultra/course`, `https://uni.edu/moodle/my/`). `lms-cli` automatically detects the platform, strips course/login leaf paths (preserving clean Moodle subpaths), and suggests the timezone.
+- Auto-detects installed AI clients (**Codex**, **Claude Code**, **Cursor**) so you can connect your preferred client—or use standalone CLI—without hitting missing-client errors.
+
+Useful shortcuts:
 
 ```sh
-lms setup --school "Hong Kong"   # Search and add a school
-lms setup --manual               # Enter a Canvas/Blackboard URL directly
-lms setup --no-codex             # Standalone CLI without Codex plugin
-lms setup --no-login             # Local profile setup only
+lms setup --url "https://your-school-lms-url"     # One-command auto-detect + setup
+lms detect "https://your-school-lms-url"          # Inspect platform & clean base URL
+lms setup --client claude --client cursor         # Connect Claude Code / Cursor directly
+lms profiles attach --moodle https://uni.edu/moodle  # Add a second platform to a school
+lms profiles export-preset --alias "MyUni"        # Export a secret-free preset JSON to share or PR
 ```
 
-### 3. Query Courses, Deadlines & Files
+### 3. Query Courses, Deadlines & Files (CLI-First or Any Agent Harness)
 
 ```sh
-lms canvas courses
-lms blackboard courses
-lms overview --days 7 --fresh
-lms download <file-id> --directory /absolute/destination
-lms download <content-id> --platform blackboard --course <course-id> --directory /absolute/destination
+lms status                                        # Active profile, auth & write policy summary
+lms overview --days 7 --fresh                     # Bounded schedule + full announcements across platforms
+lms courses --compact                             # Cross-platform fan-out (single-line JSON)
+lms announcements --compact
+lms batch --calls '[{"tool":"canvas_list_courses"}]' --compact
+lms download <file-id> --directory ./downloads    # Relative paths resolved on CLI; never overwrites
+lms capabilities --compact                        # Single-shot manifest for third-party harnesses
+lms guide --mode cli --out AGENTS.md              # Export live harness-agnostic agent instructions
 ```
 
 ### Use with Claude Code

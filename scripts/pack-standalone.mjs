@@ -1,5 +1,6 @@
 // Build on the target OS/architecture. No user state, global Node or compiler is needed at install time.
-import { cp, mkdir, mkdtemp, readFile, writeFile, rm, chmod, rename } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, writeFile, rm, chmod, rename } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -17,9 +18,12 @@ const name = `lms-cli-${pkg.version}-${process.platform}-${process.arch}.tar.gz`
 try {
   await mkdir(join(stage, 'app'));
   for (const path of ['package.json', 'package-lock.json', 'bin', 'dist', 'plugins', 'docs', 'README.md', 'PRIVACY.md', 'SECURITY.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md']) await cp(join(root, path), join(stage, 'app', path), { recursive: true });
-  for (const platform of ['canvas', 'blackboard', 'moodle']) {
-    await mkdir(join(stage, 'app', 'vendor', platform), { recursive: true });
-    await cp(join(root, 'vendor', platform, 'LICENSE'), join(stage, 'app', 'vendor', platform, 'LICENSE'));
+  for (const entry of await readdir(join(root, 'vendor'), { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const licensePath = join(root, 'vendor', entry.name, 'LICENSE');
+    if (!existsSync(licensePath)) continue;
+    await mkdir(join(stage, 'app', 'vendor', entry.name), { recursive: true });
+    await cp(licensePath, join(stage, 'app', 'vendor', entry.name, 'LICENSE'));
   }
   const npm = process.env.npm_execpath;
   if (!npm) throw new Error('Run through npm run pack:standalone so the npm executable is known.');

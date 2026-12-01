@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "schools": [
+    {
+      "id": "polyu",
+      "label": "The Hong Kong Polytechnic University",
+      "aliases": ["香港理工大学", "香港理工大學", "理大", "PolyU"],
+      "region": "HK",
+      "timezone": "Asia/Hong_Kong",
+      "platforms": {
+        "canvas": "https://canvas.polyu.edu.hk",
+        "blackboard": "https://learn.polyu.edu.hk"
+      },
+      "authHint": "Microsoft ADFS / Entra ID SSO",
+      "compatibility": "Preset URLs only; school SSO and individual features still require live verification.",
+      "reference": "https://www.polyu.edu.hk"
+    }
+  ]
+}

@@ -1,12 +1,18 @@
-name: School / LMS Support Request
-description: Request a new school preset or LMS platform integration (e.g., Moodle, Brightspace)
+name: School Preset / Compatibility Report
+description: Share a verified school preset (src/data/schools.json) or report a school-specific SSO/LMS issue
 labels: ["enhancement", "school-support"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        💡 **Already usable today!** For any Canvas, Blackboard, or Moodle school (including `/moodle` subpaths), you can connect immediately without waiting for a preset:
+        `lms setup --url "https://your-school-lms-url"`
+        Once verified, run `lms profiles export-preset --alias "ShortName" --region XX` and paste the sanitized JSON below (or open a PR adding it to `src/data/schools.json`).
   - type: input
     id: school_name
     attributes:
-      label: School or LMS platform name
-      placeholder: "e.g., University of X / Moodle"
+      label: School name & aliases
+      placeholder: "e.g., University of X (UX / X大学)"
     validations:
       required: true
   - type: dropdown
@@ -17,6 +23,7 @@ body:
         - Canvas
         - Blackboard Learn Ultra
         - Moodle
+        - Multi-platform (e.g. Canvas + Blackboard / Moodle)
         - Brightspace (D2L)
         - Other
     validations:
@@ -25,12 +32,12 @@ body:
     id: url
     attributes:
       label: Public LMS base URL
-      description: Only provide the public sign-in/root HTTPS URL (never personal URLs or tokens).
-      placeholder: "https://learn.example.edu"
+      description: Only provide the public sign-in/root (or clean Moodle subpath) HTTPS URL. Never paste personal URLs, cookies, or tokens.
+      placeholder: "https://learn.example.edu or https://elearn.example.edu/moodle"
     validations:
       required: true
   - type: textarea
     id: details
     attributes:
-      label: Authentication & notes
-      description: SSO provider (e.g., Microsoft ADFS, Okta, Shibboleth), MFA flow, or whether you can help test a PR.
+      label: Authentication, `export-preset` JSON & notes
+      description: Optional output of `lms profiles export-preset`, SSO provider (e.g., Microsoft Entra ID, Okta, CAS, Shibboleth), MFA flow, and which checks (`lms check` / `lms overview`) passed.

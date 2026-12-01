@@ -49,7 +49,7 @@ export function installationKind(
 }
 
 export function upgradeGuidance(manager: InstallManager): string {
-  return `当前通过 ${manager} 包管理器安装。请使用 \`${PACKAGE_MANAGER_UPGRADE_COMMANDS[manager]}\` 升级或回退，不要使用内置自更新覆盖包管理器目录。`;
+  return `Installed via ${manager}. Use \`${PACKAGE_MANAGER_UPGRADE_COMMANDS[manager]}\` to upgrade or roll back instead of the built-in self-updater.`;
 }
 
 export function managedRoot(env: NodeJS.ProcessEnv = process.env, modulePath = fileURLToPath(import.meta.url)) {

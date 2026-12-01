@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { atomicWrite, ensureHome, locked, stateHome, type Platform, type Profile } from './config.js';
+import { atomicWrite, attachProfilePlatforms, ensureHome, getProfile, locked, planAttachProfilePlatforms, stateHome, type Platform, type Profile } from './config.js';
 import { LmsError } from './errors.js';
 import { platformIds } from './platforms/registry.js';
 import type { StoredCredential } from './platforms/types.js';
@@ -87,5 +87,86 @@ export class Vault {
       await rm(this.path(p, slot), { force: true });
     });
   }
+  /** Remove every encrypted slot owned by a profile (sessions, saved logins, TOTP seeds, and local items). */
+  async removeProfile(p: Profile) {
+    await locked(async () => {
+      for (const pl of platformIds) {
+        if (!p[pl]) continue;
+        await rm(this.path(p, `login:${pl}`), { force: true });
+        await rm(this.path(p, `totp:${pl}`), { force: true });
+        await rm(this.path(p, pl), { force: true });
+      }
+      await rm(this.path(p, 'items'), { force: true });
+    });
+  }
+  /**
+   * Phase 1 (before updating profiles.json): re-encrypt unchanged platform slots and local `items`
+   * under the new profile's vault key hash/AAD without deleting old files yet.
+   * Never touches the OS keychain when no encrypted files exist, and NEVER copies credentials
+   * for any platform whose URL changed (`--replace`).
+   */
+  async prepareProfileMigration(before: Profile, after: Profile): Promise<{ migrated: string[] }> {
+    const slotsToPreserve: string[] = ['items'];
+    for (const pl of platformIds) {
+      if (before[pl] && after[pl] === before[pl]) {
+        slotsToPreserve.push(pl, `login:${pl}`, `totp:${pl}`);
+      }
+    }
+    const migrated: string[] = [];
+    await locked(async () => {
+      for (const slot of slotsToPreserve) {
+        if (this.name(before, slot) === this.name(after, slot)) continue;
+        if ((await this.generation(before, slot)) === null) continue;
+        const saved = await this.read<unknown>(before, slot);
+        if (!saved) continue;
+        await this.writeUnlocked(after, slot, saved.value);
+        migrated.push(slot);
+      }
+    });
+    return { migrated };
+  }
+  /**
+   * Phase 2 (after profiles.json has been committed): remove superseded old vault files,
+   * including any credentials bound to a replaced platform URL.
+   */
+  async cleanupOldProfileSlots(before: Profile, after: Profile): Promise<{ purged: string[] }> {
+    const slotsToRemove: string[] = [];
+    if (this.name(before, 'items') !== this.name(after, 'items')) slotsToRemove.push('items');
+    for (const pl of platformIds) {
+      if (!before[pl]) continue;
+      for (const slot of [pl, `login:${pl}`, `totp:${pl}`]) {
+        if (after[pl] !== before[pl] || this.name(before, slot) !== this.name(after, slot)) {
+          slotsToRemove.push(slot);
+        }
+      }
+    }
+    const purged: string[] = [];
+    await locked(async () => {
+      for (const slot of slotsToRemove) {
+        if ((await this.generation(before, slot)) !== null) purged.push(slot);
+        await rm(this.path(before, slot), { force: true });
+      }
+    });
+    return { purged };
+  }
 }
 export const vault = new Vault();
+
+/**
+ * Attach/replace platform URLs on a profile while safely migrating encrypted sessions,
+ * saved logins, TOTP seeds, and local items for UNCHANGED platforms (never copying
+ * credentials across a replaced platform URL).
+ */
+export async function attachProfileWithVault(
+  id: string | undefined,
+  additions: Partial<Record<Platform, string>>,
+  options: { replace?: boolean } = {},
+  store: Vault = vault,
+) {
+  const before = await getProfile(id);
+  const planned = planAttachProfilePlatforms(before, additions, options);
+  const { migrated } = await store.prepareProfileMigration(before, planned);
+  const saved = await attachProfilePlatforms(before.id, additions, options);
+  await store.cleanupOldProfileSlots(before, saved.profile);
+  return { ...saved, preservedEncryptedSlots: migrated };
+}

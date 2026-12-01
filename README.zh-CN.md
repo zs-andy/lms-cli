@@ -42,22 +42,29 @@ Windows PowerShell：
 
 在线安装需要 Release 中包含对应的 `lms-cli-<version>-<os>-<arch>.tar.gz` 和 `SHA256SUMS.txt`。目标平台的安装包尚未发布时，可采用[源码安装](docs/DEVELOPMENT.md#源码安装)。Linux 需要系统密钥服务；网页登录需要图形会话。
 
-### 2. 搜索并连接学校
+### 2. 任意学校 0→1 快速接入
 
 ```sh
 lms setup
 ```
 
-首次配置时，输入学校名称或域名，按编号选择搜索结果，核对平台网址和学校时区。随后完成 Codex 接入、必要的学校授权，以及身份和课程列表检查。已有默认账号时，重复运行会继续该账号的配置流程。
+无论你的学校是否在预设列表中，都可以直接运行 `lms setup`：
+- **输入学校名称/域名**搜索内置预设、本地目录或 Canvas 官方目录；
+- **直接粘贴浏览器里的任意课程/主页链接**（如 `https://canvas.xxx.edu/courses/123`、`https://learn.xxx.edu/ultra/course`、`https://xxx.edu/moodle/my/`），自动识别平台类型、提取规范根地址/子路径并建议学校时区；
+- 自动检测本机已安装的 **Claude Code / Cursor / Codex** 并提供一键接入选项（无 AI 客户端也可纯 CLI 使用）。
+
+常用快捷方式：
 
 ```sh
-lms setup --school "Hong Kong"   # 搜索并添加学校
-lms setup --manual              # 直接输入平台网址
-lms setup --no-codex            # 独立使用 CLI
-lms setup --no-login            # 只做本地配置，暂不登录
+lms setup --url "https://你的学校课程或主页网址"   # 一条命令自动识别并接入
+lms detect "https://你的学校网址"                 # 仅探测平台类型与规范网址
+lms setup --school "Hong Kong"                   # 搜索并添加学校
+lms setup --client claude --client cursor        # 指定接入 Claude Code / Cursor
+lms profiles attach --moodle https://school.edu/moodle  # 给已有学校追加第二个平台
+lms profiles export-preset --alias "学校简称"     # 导出脱敏预设 JSON 分享给同学或提 PR
 ```
 
-Canvas 搜索使用官方学校目录；Blackboard 当前提供本地预设和手动网址接入。搜索不到时，可使用学校公布的 HTTPS 平台根地址。详见[学校搜索与多账号配置](docs/SCHOOLS.md)。
+详见[学校搜索与多账号配置](docs/SCHOOLS.md)与[演进架构](docs/EVOLUTION.md)。
 
 ### 3. 查询
 

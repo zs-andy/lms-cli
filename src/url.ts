@@ -3,10 +3,12 @@ import { z } from 'zod';
 const RESERVED_SUBPATH_SEGMENTS = new Set([
   'login', 'logout', 'auth', 'sso', 'saml', 'adfs', 'oidc', 'oauth',
   'my', 'course', 'courses', 'mod', 'admin', 'webservice', 'lib', 'api',
-  'learn', 'webapps', 'files', 'user', 'users', 'calendar', 'grade', 'grades',
+  'learn', 'webapps', 'ultra', 'files', 'user', 'users', 'calendar', 'grade', 'grades',
+  'blocks', 'local', 'theme', 'enrol', 'message', 'report', 'pluginfile.php', 'draftfile.php',
 ]);
 
 const SAFE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
+const PAGE_FILE_SEGMENT = /\.(?:php|html?|aspx?|jsp|cgi|cfm)$/i;
 
 /**
  * Normalize and validate an HTTPS platform base URL.
@@ -45,13 +47,33 @@ export function normalizePlatformUrl(input: string, allowSubpath = false): strin
     throw new Error('Subpath is too long.');
   }
   const segments = normalizedPath.slice(1).split('/');
-  if (segments.length > 3 || segments.some(seg => !SAFE_SEGMENT.test(seg))) {
+  if (segments.length > 3 || segments.some(seg => !SAFE_SEGMENT.test(seg) || PAGE_FILE_SEGMENT.test(seg))) {
     throw new Error('Subpath must be 1–3 simple path segments (for example, /moodle or /portal/lms).');
   }
-  if (RESERVED_SUBPATH_SEGMENTS.has(segments[0]!.toLowerCase())) {
+  if (segments.some(seg => RESERVED_SUBPATH_SEGMENTS.has(seg.toLowerCase()))) {
     throw new Error('Use the platform root URL, not a login, course, or API path.');
   }
   return `${u.origin}${normalizedPath}`;
+}
+
+/**
+ * Extract a clean normalized deployment base URL (origin + optional 1–3 segment subpath)
+ * from any pasted course/dashboard/login URL on a subpath-capable platform.
+ */
+export function extractCandidateSubpathBase(parsed: URL): string {
+  const segments = parsed.pathname.split('/').filter(Boolean);
+  const kept: string[] = [];
+  for (const seg of segments) {
+    if (RESERVED_SUBPATH_SEGMENTS.has(seg.toLowerCase()) || PAGE_FILE_SEGMENT.test(seg) || !SAFE_SEGMENT.test(seg)) break;
+    kept.push(seg);
+    if (kept.length >= 3) break;
+  }
+  if (!kept.length) return parsed.origin;
+  try {
+    return normalizePlatformUrl(`${parsed.origin}/${kept.join('/')}`, true);
+  } catch {
+    return parsed.origin;
+  }
 }
 
 /** Strict HTTPS root origin schema (preserves v0.x behavior). */

@@ -1,4 +1,5 @@
 import { LmsError } from '../../errors.js';
+import { extractCandidateSubpathBase } from '../../url.js';
 import type { PlatformDefinition } from '../types.js';
 import { MoodleDownloadShape } from './download-schema.js';
 
@@ -119,6 +120,42 @@ export const moodle = {
     mode: 'preset-and-manual',
     sourceId: 'moodle-directory',
     note: 'Moodle 目前支持本地预设搜索或通过学校 HTTPS 根网址/子路径（如 https://school.edu/moodle）手动接入；未接入公开在线目录。',
+  },
+  detect: {
+    matchUrl: parsed => {
+      const host = parsed.hostname.toLowerCase();
+      const path = parsed.pathname;
+      const moodlePathMatch = /(?:^|\/)(?:moodle\d*|course\/view\.php|mod\/(?:assign|forum|resource|quiz)\/|login\/index\.php|webservice\/rest\/server\.php|lib\/ajax\/service\.php|my\/?$)/i.test(path);
+      if (/^moodle\d*\./.test(host) || moodlePathMatch) {
+        const baseUrl = extractCandidateSubpathBase(parsed);
+        return {
+          baseUrl,
+          confidence: /^moodle\d*\./.test(host) || /(?:moodle|course\/view\.php|mod\/|login\/index\.php|webservice\/)/i.test(path) ? 'high' : 'medium',
+          reason: baseUrl !== parsed.origin
+            ? `根据网址特征识别为 Moodle（含子路径 ${new URL(baseUrl).pathname}）。`
+            : '根据网址特征识别为 Moodle，并已提取平台根地址。',
+        };
+      }
+      return null;
+    },
+    matchRootResponse: ({ cookies, location, body, candidateBase }) => {
+      if (cookies.includes('moodlesession') || /M\.cfg\s*=/.test(body) || /name=["']logintoken["']/i.test(body) || /\/login\/index\.php/i.test(location)) {
+        return { reason: '通过公开页面特征识别为 Moodle。', baseUrl: candidateBase };
+      }
+      return null;
+    },
+    probes: [
+      {
+        path: '/login/index.php',
+        relativeToBase: true,
+        match: ({ cookies, location, body, candidateBase }) => {
+          if (cookies.includes('moodlesession') || /M\.cfg\s*=/.test(body) || /name=["']logintoken["']/i.test(body) || /\/login\/index\.php/i.test(location)) {
+            return { reason: '通过 Moodle 登录页特征识别为 Moodle。', baseUrl: candidateBase };
+          }
+          return null;
+        },
+      },
+    ],
   },
   readTools: [
     'moodle_get_profile',

@@ -61,7 +61,8 @@ MCP (lms_call [RO] | lms_download_file [Local] | lms_write [Opt-in RW] | lms_aud
 ## 四、分阶段实施路线
 
 ### Phase 1（当前分支已全量落地）
-- **彻底去硬编码的平台契约**：`PlatformDefinition` 统一声明 `authModes`（`cookie` / `token` / `oauth`）、`oauth`、`supportsSubpath`、`sessionCookiePattern`、`download`（含 CLI/MCP 参数解析与字段定义）、`writeTools`、`writeActions`（`upload`/`submit`/`reply` 快捷入口映射）与 `discovery`（含在线目录 `searchOnline` 回调）。`cli.ts`、`mcp.ts`、`schools.ts`、`backend.ts` 零平台名 `if/else` 分支，第 4 个平台只需在 `src/platforms/<id>/` 实现并在 `registry.ts` 单点注册即可全链路自动接入。
+- **彻底去硬编码的平台契约**：`PlatformDefinition` 统一声明 `authModes`（`cookie` / `token` / `oauth`）、`oauth`、`supportsSubpath`、`sessionCookiePattern`、`download`（含 CLI/MCP 参数解析与字段定义）、`writeTools`、`writeActions`（`upload`/`submit`/`reply` 快捷入口映射）、`discovery`（含在线目录 `searchOnline` 回调）与 `detect`（URL 特征识别 + 无凭据公开探测）。`cli.ts`、`mcp.ts`、`schools.ts`、`backend.ts`、`detect.ts`、`setup.ts` 零平台名 `if/else` 分支，第 4 个平台只需在 `src/platforms/<id>/` 实现并在 `registry.ts` 单点注册即可全链路自动接入。
+- **任意高校 0→1 零门槛接入体验**：新增 [src/detect.ts](../src/detect.ts)（`lms detect <url>`、`lms setup --url <anyUrl>`、`lms profiles attach --url <anyUrl>`），支持直接粘贴浏览器任意课程/仪表盘网址，自动匹配预设、识别平台、提取根地址或 Moodle 子路径、按学术域名后缀建议时区（严格防 SSRF 且不发送凭据）；交互式 `lms setup` 自动检测本机已装 AI 客户端（Codex / Claude Code / Cursor），提供编号步骤进度、定制起步命令，以及 `lms profiles attach / remove / export-preset` 完整配置生命周期与社区预设一键导出。
 - **子路径 URL 与 Moodle 会话修复**：支持 `https://school.edu/moodle` 等干净子路径部署；修复自定义 `MoodleSession*` 前缀在登录 Cookie 筛选中的精确匹配问题。
 - **数据化学校预设库**：迁出硬编码 PolyU 至 [src/data/schools.json](../src/data/schools.json)，支持 `$LMS_HOME/schools.json` / `LMS_SCHOOLS_FILE` 本地扩展目录，并接入 `npm run check:repo` 校验。
 - **OAuth 2.0 PKCE 通用授权通道**：新增 [src/auth/oauth.ts](../src/auth/oauth.ts)（RFC 7636 S256 PKCE + RFC 8252 `127.0.0.1` 临时环回回调 + 常量时间 `state` 校验 + 严格 HTTPS 换票/刷新 + Worker 身份验活后加密入 Vault）及 `lms auth oauth`；Canvas 已接入官方机构 OAuth2 PKCE 与自动刷新。

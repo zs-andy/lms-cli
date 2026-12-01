@@ -27,7 +27,7 @@ export function createRegistry(definitions: readonly PlatformDefinition[]) {
     'init', 'presets', 'profiles', 'auth', 'tools', 'download', 'call', 'overview',
     'check', 'ask', 'mcp', 'mcp-config', 'items', 'doctor', 'setup', 'connect', 'update',
     'schools', 'school', 'platform', 'offline', 'manual', 'writes', 'write', 'upload',
-    'submit', 'reply', 'audit', 'oauth', 'constructor', 'prototype', '__proto__',
+    'submit', 'reply', 'audit', 'oauth', 'detect', 'constructor', 'prototype', '__proto__',
   ]);
   for (const definition of definitions) {
     const fail = (reason: string): never => { throw new Error(`Invalid platform ${definition.id}: ${reason}`); };
@@ -101,6 +101,11 @@ export function createRegistry(definitions: readonly PlatformDefinition[]) {
     }
     if (definition.discovery?.mode === 'online-directory' && typeof definition.discovery.searchOnline !== 'function') {
       fail('online-directory discovery requires a searchOnline function');
+    }
+    for (const probe of definition.detect?.probes ?? []) {
+      if (!probe.path.startsWith('/') || probe.path.startsWith('//') || typeof probe.match !== 'function') {
+        fail(`invalid detect probe path: ${probe.path}`);
+      }
     }
     for (const name of [...Object.values(definition.aliases), definition.probes.identity.tool, definition.probes.courses.tool]) {
       if (!definition.readTools.includes(name)) fail(`alias/probe references an unreviewed tool: ${name}`);

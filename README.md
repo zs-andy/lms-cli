@@ -68,19 +68,24 @@ curl -fsSL --proto '=https' https://raw.githubusercontent.com/zs-andy/lms-cli/ma
 
 The installer downloads the matching self-contained archive from [GitHub Releases](https://github.com/zs-andy/lms-cli/releases), verifies `SHA256SUMS.txt`, and installs into your user directory with bundled Node.js — no admin rights, Node, npm, or Git required. Verified **Homebrew**, **Scoop**, and **Winget** manifests are also generated from `SHA256SUMS.txt` for each release (see [packaging/README.md](packaging/README.md)). For unsupported targets, see [building from source](docs/DEVELOPMENT.md).
 
-### 2. Discover & Connect Your School
+### 2. Connect Any University (0 → 1)
 
 ```sh
 lms setup
 ```
 
-Search by school name or domain, confirm the platform URL and time zone, connect Codex (optional), and complete school sign-in. Useful flags:
+Works for any school — preset or not:
+- Search by school name/domain, **or paste any course/dashboard URL straight from your browser** (e.g. `https://canvas.uni.edu/courses/123`, `https://learn.uni.edu/ultra/course`, `https://uni.edu/moodle/my/`). `lms-cli` automatically detects the platform, strips course/login leaf paths (preserving clean Moodle subpaths), and suggests the timezone.
+- Auto-detects installed AI clients (**Codex**, **Claude Code**, **Cursor**) so you can connect your preferred client—or use standalone CLI—without hitting missing-client errors.
+
+Useful shortcuts:
 
 ```sh
-lms setup --school "Hong Kong"   # Search and add a school
-lms setup --manual               # Enter a Canvas/Blackboard URL directly
-lms setup --no-codex             # Standalone CLI without Codex plugin
-lms setup --no-login             # Local profile setup only
+lms setup --url "https://your-school-lms-url"     # One-command auto-detect + setup
+lms detect "https://your-school-lms-url"          # Inspect platform & clean base URL
+lms setup --client claude --client cursor         # Connect Claude Code / Cursor directly
+lms profiles attach --moodle https://uni.edu/moodle  # Add a second platform to a school
+lms profiles export-preset --alias "MyUni"        # Export a secret-free preset JSON to share or PR
 ```
 
 ### 3. Query Courses, Deadlines & Files

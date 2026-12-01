@@ -2,7 +2,7 @@
 
 目标：新增 `src/platforms/<id>/`，在一个地方注册，再补测试、许可和兼容性说明；不在 CLI、MCP、登录页或 Backend 中不断增加 `if (platform === ...)`。
 
-先读 [架构与边界](ARCHITECTURE.md)。现有真实平台是 Canvas 和 Blackboard；下面的 `example` 是刻意不可运行的模板，不代表 Moodle、Brightspace 等已经支持。
+先读 [架构与边界](ARCHITECTURE.md)。现有内置平台是 Canvas、Blackboard 与 Moodle；下面的 `example` 是刻意不可运行的模板，用于示范如何低摩擦扩展第四个平台（如 Brightspace、Google Classroom、Gradescope 等）。
 
 以下步骤在克隆后的源码仓库根目录执行，不是在全局 npm 安装目录中修改构建产物。
 
@@ -14,7 +14,7 @@
 | 添加方便使用的学校网址预设 | 编辑数据化目录 `src/data/schools.json` 并补充兼容说明（本地私有目录可放 `$LMS_HOME/schools.json`） |
 | 包装一个新的 LMS 上游 MCP | 本文的平台模块与注册表 |
 | 为现有平台开放只读或写工具 | 先审查上游实现与凭据/确认边界，再修改该平台的 `readTools` / `localFileTools` / `writeTools` 并补测试 |
-| OAuth2 PKCE、远程 MCP、任意命令加载 | 先阅读 [EVOLUTION.md](EVOLUTION.md) 并发起设计讨论；不属于当前模板直接覆盖的范围 |
+| 远程 MCP、任意命令加载等核心边界变更 | 先阅读 [EVOLUTION.md](EVOLUTION.md) 并发起设计讨论；不属于当前模板直接覆盖的范围 |
 
 ## 1. 审查并固定上游
 
@@ -46,6 +46,7 @@ cp -R src/platforms/_template src/platforms/example
 | `localFileTools` / `download` | 可选：本地文件下载工具与声明式下载适配器（含 `buildCliArgs`/`buildMcpArgs`/`mcpFields`，自动接入 `lms download` 与 `lms_download_file`，无需改核心代码） |
 | `writeTools` / `writeActions` | 可选：逐项审核的写工具清单（`submit`/`communicate` 必须 `requiresConfirm: true`）及 `upload`/`submit`/`reply` CLI 快捷映射；严禁包含测验或原始 HTTP |
 | `discovery` | 可选：学校目录发现模式（`online-directory` + `searchOnline` 回调，或 `preset-and-manual`）与说明 |
+| `detect` | 可选：URL 离线启发式匹配与无凭据公开探测规则（`matchUrl` / `matchRootResponse` / `probes`），自动接入 `lms detect`、`lms setup --url` 与 `lms profiles attach --url` |
 | `aliases` | CLI 资源别名到 `readTools` 的映射，例如 `courses` |
 | `courseArgument` | `--course` 对应的上游参数名及数字/字符串类型 |
 | `login` | 精确 Cookie 名称规则、会话 Cookie、`sessionCookiePattern`（可选前缀正则）、验证 API 路径；不含 IdP Cookie |

@@ -56,6 +56,7 @@ test('contribution mistakes fail closed: duplicates, reserved IDs, bad aliases a
     { ...example, environmentPrefixes: [] },
     { ...example, login: { ...example.login, cookieNames: /example_session/g } },
     { ...example, login: { ...example.login, probePath: '//outside.example.edu/me' } },
+    { ...example, detect: { probes: [{ path: '//outside.example.edu/probe', match: () => null }] } },
   ];
   for (const definition of invalid) assert.throws(() => createRegistry([...platformDefinitions, definition]), /Invalid platform/);
 });
@@ -132,6 +133,8 @@ test('core routing files stay platform-agnostic with zero hardcoded platform ID 
     '../src/backend.ts',
     '../src/adapter.ts',
     '../src/clients.ts',
+    '../src/detect.ts',
+    '../src/setup.ts',
     '../src/auth/oauth.ts',
     '../src/auth/cookies.ts',
   ];

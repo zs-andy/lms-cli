@@ -170,6 +170,39 @@ export const canvas = {
     unavailableMessage: 'Canvas 在线目录暂时不可用；可重试、选择本地预设或手动输入学校网址。',
     searchOnline: searchCanvasDirectory,
   },
+  detect: {
+    matchUrl: parsed => {
+      const host = parsed.hostname.toLowerCase();
+      const path = parsed.pathname;
+      if (host.endsWith('.instructure.com') || /^canvas\./.test(host) || /\/login\/canvas(?:\/|$)/i.test(path) || /\/courses\/\d+(?:\/|$)/.test(path) || /^\/api\/v1\//.test(path)) {
+        return {
+          baseUrl: parsed.origin,
+          confidence: host.endsWith('.instructure.com') || /^canvas\./.test(host) || /\/courses\/\d+/.test(path) ? 'high' : 'medium',
+          reason: '根据网址特征识别为 Canvas，并已提取平台根地址。',
+        };
+      }
+      return null;
+    },
+    matchRootResponse: ({ headers, cookies, location }) => {
+      const canvasHeader = headers.get('x-canvas-meta') || headers.get('x-canvas-user-id');
+      if (canvasHeader || cookies.includes('canvas_session') || cookies.includes('_normandy_session') || location.includes('/login/canvas') || location.includes('instructure.com')) {
+        return { reason: '通过公开响应头/登录跳转识别为 Canvas。' };
+      }
+      return null;
+    },
+    probes: [
+      {
+        path: '/api/v1/users/self/profile',
+        match: ({ status, body, headers, cookies, location }) => {
+          const canvasHeader = headers.get('x-canvas-meta') || headers.get('x-canvas-user-id');
+          if (canvasHeader || cookies.includes('canvas_session') || location.includes('/login/canvas') || (status === 401 && /user authori[sz]ation required|unauthenticated/i.test(body))) {
+            return { reason: '通过 Canvas 公开 REST 端点响应识别为 Canvas。' };
+          }
+          return null;
+        },
+      },
+    ],
+  },
   readTools: [
     'canvas_get_profile',
     'canvas_list_courses',

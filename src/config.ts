@@ -164,8 +164,77 @@ export async function setProfileWrites(
 }
 export async function getProfile(id?: string): Promise<Profile> {
   const c = await loadConfig(); const p = c.profiles.find(p => p.id === (id ?? c.active));
-  if (!p) throw new LmsError('PROFILE_NOT_FOUND', 'School/account profile not found.', 'Run lms profiles list, lms init --help or lms profiles add --help. PolyU users can use lms init --preset polyu.');
+  if (!p) throw new LmsError('PROFILE_NOT_FOUND', 'School/account profile not found.', 'Run lms setup to search your school or paste any LMS URL, or run lms profiles list.');
   return p;
+}
+export async function attachProfilePlatforms(
+  id: string | undefined,
+  additions: Partial<Record<Platform, string>>,
+  options: { replace?: boolean } = {},
+) {
+  const entries = Object.entries(additions).filter(([, value]) => value !== undefined) as Array<[Platform, string]>;
+  if (!entries.length) {
+    throw new LmsError('BAD_INPUT', `Provide at least one platform URL (${platformIds.map(p => `--${p}`).join(', ')}).`);
+  }
+  const normalized: Partial<Record<Platform, string>> = {};
+  for (const [platform, raw] of entries) {
+    const def = platformDefinitions.find(d => d.id === platform);
+    if (!def) throw new LmsError('UNSUPPORTED_PLATFORM', `Unknown platform ${platform}.`);
+    const parsed = platformUrlSchema(Boolean(def.supportsSubpath)).safeParse(raw.trim());
+    if (!parsed.success) {
+      throw new LmsError('BAD_INPUT', `${def.label}: ${parsed.error.issues[0]?.message ?? 'Invalid HTTPS URL.'}`);
+    }
+    normalized[platform] = parsed.data;
+  }
+  return locked(async () => {
+    const c = await loadConfig();
+    const index = c.profiles.findIndex(p => p.id === (id ?? c.active));
+    if (index < 0) throw new LmsError('PROFILE_NOT_FOUND', 'Unknown profile. Run lms profiles list.');
+    const existing = c.profiles[index]!;
+    for (const [platform, url] of Object.entries(normalized) as Array<[Platform, string]>) {
+      if (existing[platform] && existing[platform] !== url && !options.replace) {
+        throw new LmsError('PLATFORM_EXISTS', `Profile ${existing.id} already has ${platform} (${existing[platform]}). Pass --replace to update it.`);
+      }
+    }
+    const updated = ProfileSchema.parse({ ...existing, ...normalized });
+    c.profiles[index] = updated;
+    await atomicWrite(join(stateHome(), 'profiles.json'), JSON.stringify(c, null, 2));
+    return {
+      ok: true,
+      profile: updated,
+      note: '平台地址已保存。运行 lms auth login 或 lms setup 完成新平台授权检查。',
+    };
+  });
+}
+export async function removeProfile(id: string) {
+  return locked(async () => {
+    const c = await loadConfig();
+    const index = c.profiles.findIndex(p => p.id === id);
+    if (index < 0) throw new LmsError('PROFILE_NOT_FOUND', 'Unknown profile. Run lms profiles list.');
+    const [removed] = c.profiles.splice(index, 1);
+    if (c.active === id) c.active = c.profiles[0]?.id;
+    await atomicWrite(join(stateHome(), 'profiles.json'), JSON.stringify(c, null, 2));
+    return { removed: removed!, active: c.active ?? null };
+  });
+}
+export function exportSchoolPreset(
+  p: Profile,
+  options: { aliases?: string[]; region?: string; authHint?: string; reference?: string } = {},
+) {
+  const platformUrls = Object.fromEntries(
+    platforms(p).map(k => [k, p[k]!]),
+  ) as Partial<Record<Platform, string>>;
+  return {
+    id: p.id,
+    label: p.label,
+    aliases: options.aliases?.length ? options.aliases : [p.id, p.label],
+    ...(options.region ? { region: options.region.toUpperCase() } : {}),
+    timezone: p.timezone,
+    platforms: platformUrls,
+    ...(options.authHint ? { authHint: options.authHint } : {}),
+    compatibility: 'Community-contributed preset URLs; school SSO and individual features require live verification.',
+    ...(options.reference ? { reference: options.reference } : {}),
+  };
 }
 export function platforms(p: Profile): Platform[] { return platformIds.filter(k => p[k]); }
 

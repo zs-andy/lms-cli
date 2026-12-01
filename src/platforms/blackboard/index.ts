@@ -105,6 +105,37 @@ export const blackboard = {
     sourceId: 'blackboard-directory',
     note: 'Blackboard 目前提供本地预设搜索和手动网址接入；未接入公开在线目录。',
   },
+  detect: {
+    matchUrl: parsed => {
+      const host = parsed.hostname.toLowerCase();
+      const path = parsed.pathname;
+      if (/^(?:blackboard|bb|bbl)\./.test(host) || /\/ultra(?:\/|$)/i.test(path) || /\/webapps(?:\/|$)/i.test(path) || /\/learn\/api\//i.test(path)) {
+        return {
+          baseUrl: parsed.origin,
+          confidence: 'high',
+          reason: '根据网址特征识别为 Blackboard Learn，并已提取平台根地址。',
+        };
+      }
+      return null;
+    },
+    matchRootResponse: ({ cookies, location, body }) => {
+      if (cookies.includes('bbrouter') || cookies.includes('bbauth') || location.includes('/webapps/login') || location.includes('/ultra') || /"learn"\s*:\s*\{/.test(body)) {
+        return { reason: '通过公开接口/响应头识别为 Blackboard Learn。' };
+      }
+      return null;
+    },
+    probes: [
+      {
+        path: '/learn/api/v1/system/version',
+        match: ({ ok, body, cookies, location }) => {
+          if (cookies.includes('bbrouter') || location.includes('/webapps/login') || (ok && /"learn"\s*:/.test(body))) {
+            return { reason: '通过 Blackboard 公开版本端点识别为 Blackboard Learn。' };
+          }
+          return null;
+        },
+      },
+    ],
+  },
   readTools: [
     'bb_whoami',
     'bb_session_status',

@@ -4,14 +4,17 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import {
   addProfile,
+  attachProfilePlatforms,
   effectiveMaxUploadBytes,
   effectiveWriteMode,
+  exportSchoolPreset,
   getProfile,
   initProfile,
   listPresets,
   loadConfig,
   Platform,
   platforms,
+  removeProfile,
   setProfileWrites,
   stateHome,
   useProfile,
@@ -44,10 +47,25 @@ import { mcpConfig, managedRoot, installManager, installationKind, PACKAGE_MANAG
 import { checkForUpdates, type UpdateInfo } from './updates.js';
 import { confirm, interactive } from './terminal.js';
 import { searchSchools } from './schools.js';
+import { detectSchoolUrl } from './detect.js';
 import { listAudit } from './audit.js';
 
 const platformNamesLabel = platformDefinitions.map(p => p.label).join(' / ');
-const program = new Command().name('lms').description(`lms-cli · multi-school ${platformNamesLabel} CLI and Agent tools`).version(VERSION).option('-p, --profile <id>', 'School/account profile (defaults to the active profile)').option('--json', 'Explicit machine-readable JSON output (default for structured commands)');
+const program = new Command()
+  .name('lms')
+  .description(`lms-cli · multi-school ${platformNamesLabel} CLI and Agent tools`)
+  .version(VERSION)
+  .option('-p, --profile <id>', 'School/account profile (defaults to the active profile)')
+  .option('--json', 'Explicit machine-readable JSON output (default for structured commands)')
+  .addHelpText('after', `
+快速上手（任意学校 0→1）：
+  1. 交互向导（搜学校或直接粘贴任意课程链接）：  lms setup
+  2. 一键用网址识别并配置：                      lms setup --url "https://你的学校网址"
+  3. 探测学校平台类型与建议时区：                lms detect "https://你的学校网址"
+  4. 接入 AI 客户端：                            lms connect claude | cursor | codex | mcp
+  5. 查看近期课程与截止时间：                    lms overview --days 7
+  6. 按需开启上传/提交（默认只读）：             lms profiles writes --mode draft --yes
+`);
 const profileId = () => program.opts().profile as string | undefined;
 const out = (value: any) => { process.stdout.write(`${JSON.stringify(value, null, 2)}\n`); if (value?.ok === false) process.exitCode = 1; };
 const parse = (value: string) => { try { const data = JSON.parse(value); if (!data || Array.isArray(data) || typeof data !== 'object') throw new Error(); return data as Record<string, unknown>; } catch { throw new LmsError('BAD_INPUT', 'Expected a JSON object.'); } };
@@ -70,11 +88,12 @@ const schoolOptions = (command: Command) => {
   }
   return command;
 };
-schoolOptions(program.command('setup').description('一次完成终端配置、客户端接入、必要授权和连接检查；可安全重跑')
+schoolOptions(program.command('setup').description('一次完成任意学校接入、客户端配置、登录授权与联通检查；可安全重跑')
   .option('--preset <name>', 'School preset, e.g. polyu').option('--id <id>', 'Optional account ID (generated automatically)')
   .option('--school <query>', '搜索学校名称或域名，在终端选择后配置；也用于添加另一所学校')
+  .option('--url <anyUrl>', '直接粘贴任意学校主页/课程链接，自动识别平台类型、提取根网址并建议时区')
   .option('--platform <name>', `学校搜索平台：${platformIds.join(' / ')}`)
-  .option('--offline', '仅搜索本地学校预设，不联网查询目录')
+  .option('--offline', '仅使用本地规则与本地学校预设，不联网探测或查询目录')
   .option('--manual', '直接填写学校平台网址')
   .option('-y, --yes', '确认给定的学校参数和本机配置；不能跳过学校 MFA')
   .option('--no-login', '只配置，不打开学校授权页面或检查私有接口')
@@ -96,20 +115,26 @@ schoolOptions(program.command('setup').description('一次完成终端配置、�
       connection: '平台连接',
       authorization: '学校授权',
     };
-    for (const step of result.steps) {
+    const total = result.steps.length;
+    result.steps.forEach((step, idx) => {
       const detail = step.detail as any;
       const summary = step.step === 'runtime' ? `lms-cli ${detail.version} · ${detail.os}/${detail.arch}`
+        : step.step === 'school' ? `${detail.label} (${detail.id}) · ${Object.values(detail.platforms ?? {}).join('、')} · ${detail.timezone}`
         : Array.isArray(detail?.checks) ? `${detail.label} · 身份与课程列表${step.ok ? '检查通过' : '检查未通过'}`
         : detail?.message ?? detail?.note ?? detail?.label ?? (typeof detail === 'string' ? detail : '');
-      process.stdout.write(`${step.ok ? '完成' : '待处理'} · ${labels[step.step] ?? step.step}: ${summary}\n`);
-      if (detail?.hint) process.stdout.write(`  ${detail.hint}\n`);
+      process.stdout.write(`[${idx + 1}/${total}] ${step.ok ? '✓' : '!'} ${labels[step.step] ?? step.step}: ${summary}\n`);
+      if (detail?.hint) process.stdout.write(`      ${detail.hint}\n`);
       for (const check of detail?.checks ?? []) if (!check.ok) {
-        process.stdout.write(`  ${check.platform}: ${check.error?.message ?? '连接失败'}\n`);
-        if (check.error?.hint) process.stdout.write(`  ${check.error.hint}\n`);
+        process.stdout.write(`      ${check.platform}: ${check.error?.message ?? '连接失败'}\n`);
+        if (check.error?.hint) process.stdout.write(`      ${check.error.hint}\n`);
       }
-    }
-    process.stdout.write(`${result.next}\n`); if (!result.ok) process.exitCode = 1;
+    });
+    process.stdout.write(`\n${result.next}\n`); if (!result.ok) process.exitCode = 1;
   });
+
+program.command('detect <url>').description('自动识别任意学校/课程链接所属的 LMS 平台、规范化根网址与建议时区（不发送账号或凭据）')
+  .option('--offline', '仅使用离线规则与本地学校预设，不发起公开探测请求')
+  .action(async (url, o) => out(await detectSchoolUrl(url, { offline: Boolean(o.offline) })));
 
 const connect = program.command('connect').description('Connect an AI client (Codex, Claude Code, Claude Desktop, Cursor, or generic MCP) without touching school profiles');
 connect.command('codex').description('Install/update the local Codex plugin marketplace')
@@ -173,6 +198,59 @@ const profilesCommand = program.command('profiles').description('Manage school/a
 schoolOptions(profilesCommand.command('add <id>').description('Add a school/account; does not replace an existing profile or change the active profile')).action(async (id, o) => out(await addProfile({ id, ...o })));
 profilesCommand.command('list').action(async () => out(await loadConfig()));
 profilesCommand.command('use <id>').action(async id => out(await useProfile(id)));
+const attachCmd = profilesCommand.command('attach [id]').description('Attach an additional LMS platform URL to an existing school profile')
+  .option('--url <anyUrl>', 'Auto-detect platform and clean base URL from any pasted school/course link')
+  .option('--offline', 'Use offline rules only when resolving --url')
+  .option('--replace', 'Allow updating an already-configured platform URL');
+for (const { id, label, supportsSubpath } of platformDefinitions) {
+  attachCmd.option(`--${id} <url>`, supportsSubpath ? `${label} HTTPS root or subpath URL` : `${label} HTTPS origin`);
+}
+attachCmd.action(async (id, o) => {
+  const additions: Partial<Record<Platform, string>> = Object.fromEntries(
+    platformIds.filter(pid => o[pid] !== undefined).map(pid => [pid, o[pid]]),
+  );
+  if (o.url) {
+    if (Object.keys(additions).length) {
+      throw new LmsError('BAD_INPUT', 'Do not mix --url with explicit platform URL flags.');
+    }
+    const detected = await detectSchoolUrl(o.url, { offline: Boolean(o.offline) });
+    if (!detected.platform) {
+      throw new LmsError('INPUT_REQUIRED', `Could not automatically identify the LMS platform for ${detected.origin}.`, `Pass an explicit flag (${platformIds.map(pid => `--${pid}`).join(' / ')}) instead.`);
+    }
+    additions[detected.platform] = detected.baseUrl;
+  }
+  out(await attachProfilePlatforms(id ?? profileId(), additions, { replace: Boolean(o.replace) }));
+});
+profilesCommand.command('remove <id>').description('Remove a saved school profile and delete its local encrypted credentials')
+  .option('-y, --yes', 'Confirm deleting the profile and its local credentials')
+  .action(async (id, o) => {
+    if (!o.yes && (!interactive() || !await confirm(`删除账号配置 ${id} 并清除其本机加密凭据？`))) {
+      throw new LmsError('CONFIRMATION_REQUIRED', 'Pass --yes to remove a profile and its local credentials.');
+    }
+    const { removed, active } = await removeProfile(id);
+    for (const pl of platforms(removed)) {
+      await vault.remove(removed, pl).catch(() => {});
+    }
+    out({ ok: true, removed: removed.id, active, localCredentialsRemoved: true });
+  });
+profilesCommand.command('export-preset [id]').description('Export a sanitized school preset JSON (zero credentials) to share with classmates or submit a PR to src/data/schools.json')
+  .option('--alias <name>', 'Add searchable alias (repeatable, e.g. Chinese/short name)', collect, [])
+  .option('--region <code2>', '2-letter country/region code, e.g. HK, US, UK, CN')
+  .option('--auth-hint <text>', 'Optional SSO/MFA note, e.g. Microsoft Entra ID SSO')
+  .option('--reference <url>', 'Optional official school public HTTPS URL')
+  .action(async (id, o) => {
+    const p = await getProfile(id ?? profileId());
+    out({
+      ok: true,
+      preset: exportSchoolPreset(p, {
+        aliases: (o.alias as string[]).length ? (o.alias as string[]) : undefined,
+        region: o.region,
+        authHint: o.authHint,
+        reference: o.reference,
+      }),
+      note: '不含任何账号密码、Cookie 或个人隐私。可放进 $LMS_HOME/schools.json 给同学离线使用，或提交 PR 到 src/data/schools.json。',
+    });
+  });
 profilesCommand.command('writes [id]').description('Inspect or configure per-profile remote write permissions (readonly | draft | standard)')
   .option('--mode <mode>', 'Write mode: readonly (default), draft (file staging & drafts), or standard (draft + submit + reply)')
   .option('--platform <name>', `Optional platform-specific override (${platformIds.join(' / ')})`)

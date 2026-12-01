@@ -115,6 +115,45 @@ export interface DiscoveryCapability {
   searchOnline?: (query: string, fetcher: typeof fetch) => Promise<DirectoryMatch[]>;
 }
 
+export interface UrlHeuristicMatch {
+  baseUrl: string;
+  confidence: 'high' | 'medium';
+  reason: string;
+}
+
+export interface DetectResponseContext {
+  status: number;
+  ok: boolean;
+  cookies: string;
+  location: string;
+  headers: Headers;
+  body: string;
+  origin: string;
+  candidateBase: string;
+}
+
+export interface ResponseSignalMatch {
+  reason: string;
+  baseUrl?: string;
+}
+
+export interface PublicProbeSpec {
+  /** Relative public path starting with '/' (never '//'). */
+  path: string;
+  /** When true, resolve relative to candidateBase (for subpath deployments) instead of origin. */
+  relativeToBase?: boolean;
+  match: (ctx: DetectResponseContext) => ResponseSignalMatch | null;
+}
+
+export interface DetectCapability {
+  /** Pure offline URL/path heuristic (no network calls). */
+  matchUrl?: (parsed: URL) => UrlHeuristicMatch | null;
+  /** Inspect an unauthenticated root GET response (headers, cookies, redirect location, bounded HTML). */
+  matchRootResponse?: (ctx: DetectResponseContext) => ResponseSignalMatch | null;
+  /** Optional lightweight unauthenticated public probes run only when offline + root signals are inconclusive. */
+  probes?: readonly PublicProbeSpec[];
+}
+
 export interface OAuthEndpoints {
   authorizationEndpoint: string;
   tokenEndpoint: string;
@@ -212,6 +251,8 @@ export interface PlatformDefinition {
   writeActions?: WriteActionsCapability;
   /** Optional school discovery capability metadata for `lms schools search`. */
   discovery?: DiscoveryCapability;
+  /** Optional URL heuristic and safe unauthenticated fingerprint probes for `lms detect` / `lms setup --url`. */
+  detect?: DetectCapability;
   aliases: Readonly<Record<string, string>>;
   courseArgument: { name: string; type: 'number' | 'string' };
   login: {

@@ -1,13 +1,13 @@
 import { existsSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { atomicWrite, locked, stateHome } from './config.js';
 import { LmsError } from './errors.js';
 import { mcpConfig } from './runtime.js';
-import { connectCodex, type CodexRunner } from './codex.js';
+import { codexExecutable, connectCodex, type CodexRunner } from './codex.js';
 
 export const SUPPORTED_CLIENTS = ['codex', 'claude', 'claude-desktop', 'cursor', 'mcp'] as const;
 export type ClientTarget = typeof SUPPORTED_CLIENTS[number];
@@ -31,6 +31,54 @@ export function defaultClaudeDesktopConfigPath(
 export function defaultCursorConfigPath(home = homedir(), env: NodeJS.ProcessEnv = process.env): string {
   if (env.LMS_CURSOR_CONFIG && isAbsolute(env.LMS_CURSOR_CONFIG)) return env.LMS_CURSOR_CONFIG;
   return join(home, '.cursor', 'mcp.json');
+}
+
+function hasBinaryOnPath(name: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): boolean {
+  const filename = platform === 'win32' ? `${name}.exe` : name;
+  return (env.PATH ?? '').split(delimiter).filter(dir => isAbsolute(dir)).some(dir => existsSync(join(dir, filename)));
+}
+
+/** Read-only detection of AI clients installed on this machine so `lms setup` can guide users seamlessly. */
+export function detectInstalledClients(options: {
+  home?: string;
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  hasFile?: (path: string) => boolean;
+} = {}) {
+  const home = options.home ?? homedir();
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
+  const check = options.hasFile ?? existsSync;
+
+  let codex = false;
+  if (!options.hasFile && !options.home && !options.env) {
+    try { codexExecutable(); codex = true; } catch { codex = false; }
+  } else {
+    codex = hasBinaryOnPath('codex', env, platform) || (platform === 'darwin' && (check('/Applications/Codex.app/Contents/Resources/codex') || check(join(home, 'Applications/Codex.app/Contents/Resources/codex'))));
+  }
+  const claude = Boolean(
+    env.LMS_CLAUDE_CONFIG ||
+    hasBinaryOnPath('claude', env, platform) ||
+    check(defaultClaudeCodeConfigPath(home, env)) ||
+    check(join(home, '.claude')),
+  );
+  const claudeDesktop = Boolean(
+    env.LMS_CLAUDE_DESKTOP_CONFIG ||
+    check(dirname(defaultClaudeDesktopConfigPath(home, platform, env))) ||
+    (platform === 'darwin' && check('/Applications/Claude.app')),
+  );
+  const cursor = Boolean(
+    env.LMS_CURSOR_CONFIG ||
+    check(dirname(defaultCursorConfigPath(home, env))) ||
+    (platform === 'darwin' && check('/Applications/Cursor.app')),
+  );
+  const detected: ClientTarget[] = [
+    ...(codex ? ['codex' as const] : []),
+    ...(claude ? ['claude' as const] : []),
+    ...(cursor ? ['cursor' as const] : []),
+    ...(claudeDesktop ? ['claude-desktop' as const] : []),
+  ];
+  return { codex, claude, 'claude-desktop': claudeDesktop, cursor, detected };
 }
 
 function stableEquals(a: unknown, b: unknown): boolean {

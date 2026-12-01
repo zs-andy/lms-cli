@@ -175,6 +175,44 @@ test('Canvas upload rejects off-origin step 3 confirmation redirects without lea
   })();
 });
 
+test('Canvas upload rejects loopback, private IP, local, and non-HTTPS step 2 upload_url targets (anti-SSRF)', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'canvas-upload-ssrf-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const filePath = join(dir, 'note.txt');
+  await writeFile(filePath, 'hello');
+
+  const blockedUrls = [
+    'https://127.0.0.1/upload',
+    'https://169.254.169.254/latest/meta-data/',
+    'https://[::1]/upload',
+    'https://storage.local/upload',
+    'https://internal-host/upload',
+    'http://cdn.example.net/upload',
+  ];
+
+  for (const badUploadUrl of blockedUrls) {
+    let step2Called = false;
+    await withCanvasEnv({
+      CANVAS_BASE_URL: 'https://canvas.school.edu',
+      CANVAS_API_TOKEN: 'synthetic-token',
+      CANVAS_NO_KEYCHAIN: '1',
+      CANVAS_ALLOW_WRITES: 'draft',
+    }, async () => {
+      t.mock.method(globalThis, 'fetch', async (input: string | URL) => {
+        const url = String(input);
+        if (url.includes('/api/v1/users/self/files')) {
+          return Response.json({ upload_url: badUploadUrl, upload_params: {} });
+        }
+        step2Called = true;
+        throw new Error(`Unexpected step 2 fetch to ${url}`);
+      });
+
+      await assert.rejects(uploadCanvasFile({ file_path: filePath }), /UPLOAD_FAILED/);
+      assert.equal(step2Called, false, `step 2 should not have been called for ${badUploadUrl}`);
+    })();
+  }
+});
+
 test('Canvas assignment submission checks existing submissions, uploads files, submits, and posts discussion replies', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'canvas-submit-'));
   t.after(() => rm(dir, { recursive: true, force: true }));

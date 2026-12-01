@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFile, stat } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import { basename, isAbsolute } from 'node:path';
 
 /**
@@ -990,18 +990,28 @@ export class MoodleClient {
     if (options.filename && (options.filename === '.' || options.filename === '..' || basename(options.filename) !== options.filename || /[/\\]/.test(options.filename))) {
       throw new MoodleError('UPLOAD_INPUT', 'filename must not contain directory separators.');
     }
-    let info;
+    let handle;
     try {
-      info = await stat(options.file_path);
+      handle = await open(options.file_path, 'r');
     } catch {
       throw new MoodleError('UPLOAD_NOT_FOUND', 'Local file does not exist or cannot be read.');
     }
-    if (!info.isFile()) throw new MoodleError('UPLOAD_INPUT', 'Only regular local files can be uploaded.');
-    if (info.size <= 0) throw new MoodleError('UPLOAD_INPUT', 'Cannot upload an empty file.');
-    if (info.size > this.maxUploadBytes) {
-      throw new MoodleError('UPLOAD_LIMIT', `File size (${info.size}) exceeds max upload bytes (${this.maxUploadBytes}).`);
+    let bytes: Buffer<ArrayBuffer>;
+    try {
+      const info = await handle.stat();
+      if (!info.isFile()) throw new MoodleError('UPLOAD_INPUT', 'Only regular local files can be uploaded.');
+      if (info.size <= 0) throw new MoodleError('UPLOAD_INPUT', 'Cannot upload an empty file.');
+      if (info.size > this.maxUploadBytes) {
+        throw new MoodleError('UPLOAD_LIMIT', `File size (${info.size}) exceeds max upload bytes (${this.maxUploadBytes}).`);
+      }
+      bytes = await handle.readFile();
+      if (bytes.byteLength <= 0) throw new MoodleError('UPLOAD_INPUT', 'Cannot upload an empty file.');
+      if (bytes.byteLength > this.maxUploadBytes) {
+        throw new MoodleError('UPLOAD_LIMIT', `File size (${bytes.byteLength}) exceeds max upload bytes (${this.maxUploadBytes}).`);
+      }
+    } finally {
+      await handle.close().catch(() => {});
     }
-    const bytes = await readFile(options.file_path);
     const sha256 = createHash('sha256').update(bytes).digest('hex');
     const uploadName = (options.filename ?? basename(options.file_path)).normalize('NFC').replace(/[\x00-\x1f\x7f/\\]/g, '_');
     const requestedItemId = options.itemid ?? 0;

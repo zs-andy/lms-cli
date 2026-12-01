@@ -15,7 +15,13 @@ export interface MoodleDownloadOptions {
 }
 
 export function safeMoodleFilename(value: string): string {
-  const cleaned = value.normalize('NFC').replace(/[\x00-\x1f\x7f<>:"/\\|?*]/g, '_').replace(/[. ]+$/g, '').replace(/^\.+/, '_');
+  let cleaned = value.normalize('NFC').replace(/[\x00-\x1f\x7f<>:"/\\|?*]/g, '_');
+  while (cleaned.endsWith('.') || cleaned.endsWith(' ')) cleaned = cleaned.slice(0, -1);
+  if (cleaned.startsWith('.')) {
+    let i = 0;
+    while (i < cleaned.length && cleaned[i] === '.') i++;
+    cleaned = `_${cleaned.slice(i)}`;
+  }
   const name = cleaned || 'download';
   const reserved = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(name) ? `_${name}` : name;
   if (Buffer.byteLength(reserved) > 220) throw new MoodleError('BAD_INPUT', 'DOWNLOAD_FILENAME: Choose a shorter filename.');

@@ -77,12 +77,14 @@ export interface DetectedSchoolResult {
   platforms: Partial<Record<Platform, string>>;
 }
 
+const BLOCKED_HOST_SUFFIXES = ['.localhost', '.local', '.internal', '.invalid', '.test', '.home.arpa'] as const;
+
 /** Reject loopback, private IP literals, IPv6 brackets, and internal hostnames before any network probe (anti-SSRF). */
 export function isPublicHostname(hostname: string): boolean {
   const host = hostname.toLowerCase();
   if (!host || host.length > 253 || host.startsWith('[') || host.endsWith(']')) return false;
   if (isIP(host) || !host.includes('.')) return false;
-  if (/^(?:localhost|.*\.localhost|.*\.local|.*\.internal|.*\.invalid|.*\.test|.*\.home\.arpa)$/.test(host)) {
+  if (host === 'localhost' || BLOCKED_HOST_SUFFIXES.some(suffix => host.endsWith(suffix))) {
     return false;
   }
   return host.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label) && label.length <= 63);
@@ -147,13 +149,17 @@ function decodeHtmlEntities(text: string): string {
 
 function sanitizeSiteTitle(rawTitle: string | undefined, fallbackHost: string): string {
   if (!rawTitle) return fallbackHost;
-  const cleaned = decodeHtmlEntities(rawTitle)
+  const normalized = decodeHtmlEntities(rawTitle)
     .replace(unsafeText, '')
-    .replace(/\s+/g, ' ')
-    .replace(/^(?:log\s*in(?:\s+to(?:\s+the\s+site)?)?|sign\s*in|dashboard|home)\s*[:|\-–—]\s*/i, '')
-    .replace(/\s*[:|\-–—]\s*(?:log\s*in|sign\s*in|dashboard|home)$/i, '')
-    .trim();
-  if (!cleaned || cleaned.length > 80 || /^(?:log\s*in|sign\s*in|error|404|403|401|untitled)$/i.test(cleaned)) {
+    .trim()
+    .split(/\s+/)
+    .join(' ');
+  const parts = normalized.split(/\s*[:|\-\u2013\u2014]\s*/).filter(Boolean);
+  const isBoilerplate = (s: string) => /^(?:log\s?in(?:\s+to(?:\s+the\s+site)?)?|sign\s?in|dashboard|home)$/i.test(s);
+  while (parts.length > 1 && isBoilerplate(parts[0]!)) parts.shift();
+  while (parts.length > 1 && isBoilerplate(parts[parts.length - 1]!)) parts.pop();
+  const cleaned = parts.join(' - ').trim();
+  if (!cleaned || cleaned.length > 80 || /^(?:log\s?in|sign\s?in|error|404|403|401|untitled)$/i.test(cleaned)) {
     return fallbackHost;
   }
   return cleaned;

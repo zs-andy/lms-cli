@@ -1,6 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { appendFile, readFile, stat } from 'node:fs/promises';
+import { appendFile, open, readFile } from 'node:fs/promises';
 import { basename, isAbsolute, join } from 'node:path';
 import { ensureHome, locked, stateHome, type Platform } from './config.js';
 import { LmsError } from './errors.js';
@@ -77,39 +76,54 @@ export async function inspectLocalUploadFiles(
     if (!isAbsolute(filePath)) {
       throw new LmsError('UPLOAD_INPUT', 'Upload file paths must be absolute local file paths.');
     }
-    let info;
+    let handle;
     try {
-      info = await stat(filePath);
+      handle = await open(filePath, 'r');
     } catch {
       throw new LmsError('UPLOAD_NOT_FOUND', 'The requested local file does not exist or is unreadable.');
     }
-    if (!info.isFile()) {
-      throw new LmsError('UPLOAD_INPUT', 'Only regular local files can be uploaded.');
+    try {
+      const info = await handle.stat();
+      if (!info.isFile()) {
+        throw new LmsError('UPLOAD_INPUT', 'Only regular local files can be uploaded.');
+      }
+      if (info.size <= 0) {
+        throw new LmsError('UPLOAD_INPUT', 'Cannot upload an empty (0-byte) file.');
+      }
+      if (info.size > maxUploadBytes) {
+        throw new LmsError('UPLOAD_LIMIT', `File exceeds the configured upload byte limit (${maxUploadBytes} bytes).`);
+      }
+      const { sha256, bytes } = await hashOpenFile(handle, maxUploadBytes - totalBytes, maxUploadBytes);
+      if (bytes <= 0) {
+        throw new LmsError('UPLOAD_INPUT', 'Cannot upload an empty (0-byte) file.');
+      }
+      totalBytes += bytes;
+      inspected.push({ filename: basename(filePath), bytes, sha256 });
+    } finally {
+      await handle.close().catch(() => {});
     }
-    if (info.size <= 0) {
-      throw new LmsError('UPLOAD_INPUT', 'Cannot upload an empty (0-byte) file.');
-    }
-    if (info.size > maxUploadBytes) {
-      throw new LmsError('UPLOAD_LIMIT', `File exceeds the configured upload byte limit (${maxUploadBytes} bytes).`);
-    }
-    totalBytes += info.size;
-    if (totalBytes > maxUploadBytes) {
-      throw new LmsError('UPLOAD_LIMIT', `Combined upload size exceeds the configured limit (${maxUploadBytes} bytes).`);
-    }
-    const sha256 = await hashFile(filePath);
-    inspected.push({ filename: basename(filePath), bytes: info.size, sha256 });
   }
   return inspected;
 }
 
-function hashFile(filePath: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = createHash('sha256');
-    const stream = createReadStream(filePath);
-    stream.on('data', chunk => hash.update(chunk));
-    stream.on('error', reject);
-    stream.on('end', () => resolve(hash.digest('hex')));
-  });
+async function hashOpenFile(
+  handle: Awaited<ReturnType<typeof open>>,
+  remainingBytes: number,
+  maxUploadBytes: number,
+): Promise<{ sha256: string; bytes: number }> {
+  const hash = createHash('sha256');
+  const buf = Buffer.allocUnsafe(64 * 1024);
+  let total = 0;
+  while (true) {
+    const { bytesRead } = await handle.read(buf, 0, buf.length, null);
+    if (bytesRead === 0) break;
+    total += bytesRead;
+    if (total > remainingBytes) {
+      throw new LmsError('UPLOAD_LIMIT', `Combined upload size exceeds the configured limit (${maxUploadBytes} bytes).`);
+    }
+    hash.update(buf.subarray(0, bytesRead));
+  }
+  return { sha256: hash.digest('hex'), bytes: total };
 }
 
 function auditFilePath() {

@@ -33,9 +33,15 @@ export function defaultCursorConfigPath(home = homedir(), env: NodeJS.ProcessEnv
   return join(home, '.cursor', 'mcp.json');
 }
 
-function hasBinaryOnPath(name: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): boolean {
-  const filename = platform === 'win32' ? `${name}.exe` : name;
-  return (env.PATH ?? '').split(delimiter).filter(dir => isAbsolute(dir)).some(dir => existsSync(join(dir, filename)));
+function hasBinaryOnPath(
+  name: string,
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  check: (path: string) => boolean = existsSync,
+): boolean {
+  const filenames = platform === 'win32' ? [`${name}.exe`, `${name}.cmd`, `${name}.bat`] : [name];
+  const rawPath = env.PATH ?? env.Path ?? '';
+  return rawPath.split(delimiter).filter(dir => isAbsolute(dir)).some(dir => filenames.some(file => check(join(dir, file))));
 }
 
 /** Read-only detection of AI clients installed on this machine so `lms setup` can guide users seamlessly. */
@@ -54,11 +60,11 @@ export function detectInstalledClients(options: {
   if (!options.hasFile && !options.home && !options.env) {
     try { codexExecutable(); codex = true; } catch { codex = false; }
   } else {
-    codex = hasBinaryOnPath('codex', env, platform) || (platform === 'darwin' && (check('/Applications/Codex.app/Contents/Resources/codex') || check(join(home, 'Applications/Codex.app/Contents/Resources/codex'))));
+    codex = hasBinaryOnPath('codex', env, platform, check) || (platform === 'darwin' && (check('/Applications/Codex.app/Contents/Resources/codex') || check(join(home, 'Applications/Codex.app/Contents/Resources/codex'))));
   }
   const claude = Boolean(
     env.LMS_CLAUDE_CONFIG ||
-    hasBinaryOnPath('claude', env, platform) ||
+    hasBinaryOnPath('claude', env, platform, check) ||
     check(defaultClaudeCodeConfigPath(home, env)) ||
     check(join(home, '.claude')),
   );

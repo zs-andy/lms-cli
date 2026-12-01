@@ -3,6 +3,19 @@ import type { PlatformDefinition } from '../types.js';
 import { CanvasDownloadShape } from './download-schema.js';
 import { searchCanvasDirectory } from './discovery.js';
 
+function isCanvasRedirectLocation(location: string): boolean {
+  if (!location) return false;
+  try {
+    const parsed = new URL(location, 'https://placeholder.invalid');
+    const host = parsed.hostname.toLowerCase();
+    return parsed.pathname.includes('/login/canvas')
+      || host === 'instructure.com'
+      || host.endsWith('.instructure.com');
+  } catch {
+    return false;
+  }
+}
+
 export const canvas = {
   id: 'canvas' as const,
   label: 'Canvas',
@@ -185,7 +198,7 @@ export const canvas = {
     },
     matchRootResponse: ({ headers, cookies, location }) => {
       const canvasHeader = headers.get('x-canvas-meta') || headers.get('x-canvas-user-id');
-      if (canvasHeader || cookies.includes('canvas_session') || cookies.includes('_normandy_session') || location.includes('/login/canvas') || location.includes('instructure.com')) {
+      if (canvasHeader || cookies.includes('canvas_session') || cookies.includes('_normandy_session') || isCanvasRedirectLocation(location)) {
         return { reason: 'Identified as Canvas from public response headers or login redirect.' };
       }
       return null;
@@ -195,7 +208,7 @@ export const canvas = {
         path: '/api/v1/users/self/profile',
         match: ({ status, body, headers, cookies, location }) => {
           const canvasHeader = headers.get('x-canvas-meta') || headers.get('x-canvas-user-id');
-          if (canvasHeader || cookies.includes('canvas_session') || location.includes('/login/canvas') || (status === 401 && /user authori[sz]ation required|unauthenticated/i.test(body))) {
+          if (canvasHeader || cookies.includes('canvas_session') || isCanvasRedirectLocation(location) || (status === 401 && /user authori[sz]ation required|unauthenticated/i.test(body))) {
             return { reason: 'Identified as Canvas from its public REST endpoint response.' };
           }
           return null;

@@ -107,12 +107,25 @@ test('detectSchoolUrl safely probes ambiguous custom domains without sending cre
   assert.equal(bbDetected.platform, 'blackboard');
   assert.equal(bbDetected.baseUrl, 'https://portal.customuni.edu.au');
   assert.equal(bbDetected.suggestedTimezone, 'Australia/Sydney');
+
+  // Spoofed instructure.com in redirect query string must NOT misclassify a non-Canvas portal as Canvas
+  const spoofed = await detectSchoolUrl('https://portal.otheruni.edu/', {
+    fetcher: async input => {
+      const url = String(input);
+      if (url === 'https://portal.otheruni.edu/') {
+        return new Response('', { status: 302, headers: { location: 'https://sso.otheruni.edu/auth?ref=instructure.com' } });
+      }
+      return new Response('', { status: 404 });
+    },
+  });
+  assert.equal(spoofed.platform, null);
 });
 
 test('detectInstalledClients inspects local client presence cleanly without side effects', () => {
-  const existing = new Set(['/mock-home/.claude.json', '/mock-home/.cursor']);
+  const mockHome = '/mock-home';
+  const existing = new Set([join(mockHome, '.claude.json'), join(mockHome, '.cursor')]);
   const detected = detectInstalledClients({
-    home: '/mock-home',
+    home: mockHome,
     env: { PATH: '' },
     platform: 'linux',
     hasFile: p => existing.has(p),

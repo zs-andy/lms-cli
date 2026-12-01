@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { readFile, stat } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
+import { isIP } from 'node:net';
 import { basename, extname, isAbsolute } from 'node:path';
 import {
   assertCanvasWrites,
@@ -60,6 +61,16 @@ function guessContentType(filename: string, explicit?: string): string {
   return MIME_BY_EXT[extname(filename).toLowerCase()] ?? 'application/octet-stream';
 }
 
+function isSafeUploadHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  if (!host || host.startsWith('[') || isIP(host) || !host.includes('.')) return false;
+  if (host === 'localhost') return false;
+  for (const suffix of ['.localhost', '.local', '.internal', '.invalid', '.test', '.home.arpa']) {
+    if (host.endsWith(suffix)) return false;
+  }
+  return true;
+}
+
 function sanitizeUploadName(raw: string): string {
   const clean = raw.normalize('NFC').replace(/[\x00-\x1f\x7f/\\]/g, '_').trim();
   if (!clean || clean === '.' || clean === '..' || Buffer.byteLength(clean) > 220) {
@@ -110,26 +121,35 @@ export async function uploadCanvasFile(options: CanvasUploadOptions): Promise<Ca
     throw new Error('UPLOAD_INPUT: filename must not contain directory separators.');
   }
 
-  let fileStat;
+  let handle;
   try {
-    fileStat = await stat(options.file_path);
+    handle = await open(options.file_path, 'r');
   } catch {
     throw new Error('UPLOAD_NOT_FOUND: Local file does not exist or cannot be read.');
   }
-  if (!fileStat.isFile()) {
-    throw new Error('UPLOAD_INPUT: Only regular local files can be uploaded.');
-  }
-  if (fileStat.size <= 0) {
-    throw new Error('UPLOAD_INPUT: Cannot upload an empty file.');
-  }
-  const limit = maxUploadBytes();
-  if (fileStat.size > limit) {
-    throw new Error(`UPLOAD_LIMIT: File size (${fileStat.size}) exceeds max upload bytes (${limit}).`);
-  }
+  let bytes: Buffer<ArrayBuffer>;
+  try {
+    const fileStat = await handle.stat();
+    if (!fileStat.isFile()) {
+      throw new Error('UPLOAD_INPUT: Only regular local files can be uploaded.');
+    }
+    if (fileStat.size <= 0) {
+      throw new Error('UPLOAD_INPUT: Cannot upload an empty file.');
+    }
+    const limit = maxUploadBytes();
+    if (fileStat.size > limit) {
+      throw new Error(`UPLOAD_LIMIT: File size (${fileStat.size}) exceeds max upload bytes (${limit}).`);
+    }
 
-  const bytes = await readFile(options.file_path);
-  if (bytes.byteLength !== fileStat.size) {
-    throw new Error('UPLOAD_FAILED: Local file changed while reading.');
+    bytes = await handle.readFile();
+    if (bytes.byteLength <= 0) {
+      throw new Error('UPLOAD_INPUT: Cannot upload an empty file.');
+    }
+    if (bytes.byteLength > limit) {
+      throw new Error(`UPLOAD_LIMIT: File size (${bytes.byteLength}) exceeds max upload bytes (${limit}).`);
+    }
+  } finally {
+    await handle.close().catch(() => {});
   }
   const sha256 = createHash('sha256').update(bytes).digest('hex');
   const uploadName = sanitizeUploadName(options.filename ?? basename(options.file_path));
@@ -161,8 +181,8 @@ export async function uploadCanvasFile(options: CanvasUploadOptions): Promise<Ca
   } catch {
     throw new Error('UPLOAD_FAILED: Canvas returned an invalid upload_url.');
   }
-  if (uploadUrl.protocol !== 'https:' || uploadUrl.username || uploadUrl.password) {
-    throw new Error('UPLOAD_FAILED: Refusing an insecure or credential-bearing upload_url.');
+  if (uploadUrl.protocol !== 'https:' || uploadUrl.username || uploadUrl.password || !isSafeUploadHost(uploadUrl.hostname)) {
+    throw new Error('UPLOAD_FAILED: Refusing an insecure, internal, or credential-bearing upload_url.');
   }
 
   // Step 2: Upload bytes to upload_url with ZERO Canvas credentials attached.
@@ -180,6 +200,7 @@ export async function uploadCanvasFile(options: CanvasUploadOptions): Promise<Ca
   const step2 = await fetch(uploadUrl, {
     method: 'POST',
     body: formData,
+    credentials: 'omit',
     redirect: 'manual',
     signal: AbortSignal.timeout(300_000),
   });
@@ -200,8 +221,8 @@ export async function uploadCanvasFile(options: CanvasUploadOptions): Promise<Ca
       throw new Error('UPLOAD_FAILED: Upload step 2 returned non-JSON response.');
     }
   } else {
-    const errText = await step2.text().catch(() => '');
-    throw new Error(`UPLOAD_FAILED: Upload step 2 failed (${step2.status} ${step2.statusText}). ${errText.slice(0, 300)}`.trim());
+    await step2.body?.cancel().catch(() => {});
+    throw new Error(`UPLOAD_FAILED: Upload step 2 failed (HTTP ${step2.status} ${step2.statusText}).`.trim());
   }
 
   const fileId = Number(finalized?.id);

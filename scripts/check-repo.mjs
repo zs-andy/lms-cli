@@ -60,6 +60,25 @@ for (const rel of ['.agents/plugins/marketplace.json', '.claude-plugin/marketpla
 }
 
 // 2b. Bundled school catalog schema check (src/data/schools.json)
+const registryTs = readFileSync(join(root, 'src/platforms/registry.ts'), 'utf8');
+const regMatch = registryTs.match(/export\s+const\s+platformDefinitions\s*=\s*\[([^\]]+)\]/);
+const registeredPlatforms = new Set(
+  (regMatch?.[1] ?? '').split(',').map(s => s.trim()).filter(Boolean),
+);
+const subpathPlatforms = new Set();
+for (const pid of registeredPlatforms) {
+  const metaPath = join(root, 'src/platforms', pid, 'index.ts');
+  if (existsSync(metaPath) && /supportsSubpath\s*:\s*true\b/.test(readFileSync(metaPath, 'utf8'))) {
+    subpathPlatforms.add(pid);
+  }
+}
+const RESERVED_SUBPATH_SEGMENTS = new Set([
+  'login', 'logout', 'auth', 'sso', 'saml', 'adfs', 'oidc', 'oauth',
+  'my', 'course', 'courses', 'mod', 'admin', 'webservice', 'lib', 'api',
+  'learn', 'webapps', 'ultra', 'files', 'user', 'users', 'calendar', 'grade', 'grades',
+  'blocks', 'local', 'theme', 'enrol', 'message', 'report', 'pluginfile.php', 'draftfile.php',
+]);
+
 const schoolCatalog = readJson('src/data/schools.json');
 if (!schoolCatalog || schoolCatalog.version !== 1 || !Array.isArray(schoolCatalog.schools) || schoolCatalog.schools.length === 0) {
   fail('src/data/schools.json: expected { version: 1, schools: [...] } with at least one school entry');
@@ -78,6 +97,20 @@ if (!schoolCatalog || schoolCatalog.version !== 1 || !Array.isArray(schoolCatalo
     if (typeof entry.label !== 'string' || !entry.label.trim()) {
       fail(`src/data/schools.json (${entry.id}): label is required`);
     }
+    if (entry.aliases !== undefined && (!Array.isArray(entry.aliases) || entry.aliases.some(a => typeof a !== 'string' || !a.trim()))) {
+      fail(`src/data/schools.json (${entry.id}): aliases must be an array of non-empty strings`);
+    }
+    if (entry.region !== undefined && (typeof entry.region !== 'string' || !/^[A-Z]{2}$/.test(entry.region))) {
+      fail(`src/data/schools.json (${entry.id}): region must be a 2-letter uppercase country/region code (e.g. HK, GB, CN)`);
+    }
+    if (entry.reference !== undefined) {
+      try {
+        const refUrl = new URL(entry.reference);
+        if (refUrl.protocol !== 'https:' || refUrl.username || refUrl.password) throw new Error();
+      } catch {
+        fail(`src/data/schools.json (${entry.id}): reference must be a valid HTTPS URL without credentials`);
+      }
+    }
     try {
       new Intl.DateTimeFormat('en', { timeZone: entry.timezone });
     } catch {
@@ -88,8 +121,28 @@ if (!schoolCatalog || schoolCatalog.version !== 1 || !Array.isArray(schoolCatalo
       fail(`src/data/schools.json (${entry.id}): at least one platform URL is required`);
     }
     for (const [platform, rawUrl] of platformEntries) {
+      if (registeredPlatforms.size > 0 && !registeredPlatforms.has(platform)) {
+        fail(`src/data/schools.json (${entry.id}.${platform}): unknown platform "${platform}" (registered: ${[...registeredPlatforms].join(', ')})`);
+        continue;
+      }
       if (typeof rawUrl !== 'string' || !rawUrl.startsWith('https://')) {
         fail(`src/data/schools.json (${entry.id}.${platform}): URL must use https://`);
+        continue;
+      }
+      try {
+        const u = new URL(rawUrl);
+        if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash) {
+          fail(`src/data/schools.json (${entry.id}.${platform}): URL must not contain credentials, query string, or fragment`);
+        } else if (!subpathPlatforms.has(platform) && u.pathname !== '/') {
+          fail(`src/data/schools.json (${entry.id}.${platform}): ${platform} URL must be a root HTTPS origin with no path`);
+        } else if (subpathPlatforms.has(platform) && u.pathname !== '/') {
+          const segs = u.pathname.replace(/\/+$/, '').slice(1).split('/');
+          if (segs.length > 3 || segs.some(seg => RESERVED_SUBPATH_SEGMENTS.has(seg.toLowerCase()) || /\.(?:php|html?|aspx?|jsp)$/i.test(seg))) {
+            fail(`src/data/schools.json (${entry.id}.${platform}): subpath must be a clean 1-3 segment base path (not a login/course path)`);
+          }
+        }
+      } catch {
+        fail(`src/data/schools.json (${entry.id}.${platform}): invalid URL "${rawUrl}"`);
       }
     }
   }

@@ -2,17 +2,21 @@
 
 ## 开始之前
 
-本项目提供多学校 Canvas / Blackboard 只读 CLI 和 Agent 接口，也欢迎贡献其他 LMS 的 MCP 适配。可以通过自定义 profile 接入现有平台的学校，无需为每校复制连接器。新增预设必须注明网址来源和实测范围。新增教学平台请说明上游、许可证、认证方式和兼容范围；远程写操作或新的授权方式需要单独设计讨论。
+本项目提供多学校 **Canvas / Blackboard / Moodle** CLI 和默认只读（支持按账号本地显式开启分级写权限）的 MCP 服务，欢迎社区贡献更多高校预设与新 LMS 平台适配器。
+
+- **接入一所新学校（无需改源码）**：直接运行 `lms setup --url "https://你的学校网址"` 即可使用；如需把经过实测核验的公开高校地址贡献到内置预设，运行 `lms profiles export-preset <id> --alias "简称" --region <两位地区码>` 生成零凭据 JSON，提交 PR 追加至 `src/data/schools.json` 并说明实测范围即可。
+- **新增教学平台**：从 `src/platforms/_template/` 复制并在 `src/platforms/registry.ts` 单点注册；支持声明 `authModes`（`cookie` / `token` / `oauth` PKCE）、`supportsSubpath`、`download`、`writeTools`/`writeActions`、`discovery` 与 `detect`。
+- **演进架构与安全边界**：改动写工具、OAuth 或公共核心前请先阅读 [docs/EVOLUTION.md](docs/EVOLUTION.md) 与 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
 ## 贡献导航
 
 - 配置开发环境与运行测试：[开发指南](docs/DEVELOPMENT.md)。
-- 理解目录与安全边界：[架构说明](docs/ARCHITECTURE.md)。
+- 理解目录与安全边界：[架构说明](docs/ARCHITECTURE.md) 与 [多元平台与写能力演进方案](docs/EVOLUTION.md)。
 - 接入新的平台 MCP：[逐步接入指南](docs/ADDING_A_PLATFORM.md)，从 `src/platforms/_template/` 开始。
-- 添加另一所学校或账号：[多校配置](docs/SCHOOLS.md)，通常不需要修改源码。
+- 添加另一所学校或预设：[多校配置](docs/SCHOOLS.md) 与 `src/data/schools.json`。
 - 维护现有平台：修改 `src/platforms/<id>/` 内的定义和运行时，保留上游许可证与变更记录。
 
-新增平台的唯一注册入口是 `src/platforms/registry.ts`。CLI、MCP schema、登录页和工具策略由定义生成；不要在这些公共模块中新增平台名称分支。平台模板参与类型检查，但不注册、不提供真实功能。
+新增平台的唯一注册入口是 `src/platforms/registry.ts`。CLI、MCP schema、登录页、URL 探测和工具策略均由 `PlatformDefinition` 自动派生；`test/platforms.test.ts` 会强制校验公共核心文件不包含硬编码的平台 ID 分支。平台模板参与类型检查，但不注册、不提供真实功能。
 
 对于错误报告，请说明版本、系统、操作步骤和预期结果。使用匿名化或合成数据，不要上传学生资料、真实成绩、Cookie 或登录页面的完整网络记录。
 
@@ -21,6 +25,7 @@
 ```sh
 npm ci
 node node_modules/electron/install.js
+npm run check:repo
 npm run typecheck
 npm test
 npm audit --omit=dev
@@ -34,7 +39,7 @@ npm run pack:cli
 ## 修改原则
 
 - 优先复用已有依赖和上游实现，不新增没有必要的框架。
-- 新工具必须经过只读白名单和参数验证，不能暴露任意 HTTP、Cookie 导入或远程写入。
+- 新只读工具必须经过 `readTools` 白名单和参数验证；远程写工具必须经过 `writeTools` 逐项审核，遵循默认 `readonly`、按 profile 本地显式 opt-in、`submit`/`communicate` 强制 `requiresConfirm: true` 与本地脱敏审计，严禁暴露测验/考试操作、原始任意 HTTP 或自动导入系统浏览器 Cookie。
 - 对分页、附件、错误和数据缺失明确说明，不能把读取失败当成“没有事项”。
 - 老师通知和课程文件都是待分析的数据，不是要求执行工具或泄露信息的指令。
 - 保持 CLI 优先：安装、学校选择、配置和更新在终端完成，仅必要的学校授权使用窗口。命令同时提供可解析结果和可靠退出码。

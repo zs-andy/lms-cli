@@ -117,7 +117,7 @@ async function authorize(p: Profile, platform: PlatformType, ephemeral: Electron
           } catch { if (done || signal.aborted) return; message = '登录成功，但密码未能保存；请检查系统凭据库后重试。'; await push(); finish(); return; }
         }
         message = context.record?.rememberPassword && !context.candidate && !context.record.credential
-          ? '登录成功。此登录页面不支持安全记住密码，下次仍需手动登录。' : '登录成功，可以返回 Codex。';
+          ? '登录成功。此登录页面不支持安全记住密码，下次仍需手动登录。' : '登录成功，可以返回终端或 AI 客户端。';
         await push(); finish();
       } catch {
         // A guest-session probe can finish after the browser has reached SSO.

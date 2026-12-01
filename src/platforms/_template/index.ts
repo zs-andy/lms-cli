@@ -44,6 +44,12 @@ export const example = {
     note: 'Example LMS supports local presets and manual HTTPS URL configuration.',
     // For platforms with a public unauthenticated directory API, set mode: 'online-directory' and provide searchOnline(query, fetcher).
   },
+  // Optional: URL heuristics and safe unauthenticated public probes (automatically wires `lms detect`, `lms setup --url`, `lms profiles attach --url`, and `lms_school_detect`).
+  // detect: {
+  //   matchUrl: parsed => (/^example\./.test(parsed.hostname) ? { baseUrl: parsed.origin, confidence: 'high', reason: 'Matched Example LMS hostname.' } : null),
+  //   matchRootResponse: ({ cookies }) => (cookies.includes('example_session') ? { reason: 'Matched Example LMS cookie.' } : null),
+  //   probes: [{ path: '/api/public/version', match: ({ ok, body }) => (ok && /"example"/.test(body) ? { reason: 'Matched Example LMS public version endpoint.' } : null) }],
+  // },
   aliases: { profile: 'example_profile', courses: 'example_courses' },
   courseArgument: { name: 'course_id', type: 'string' },
   login: {

@@ -1,19 +1,19 @@
 name: "New LMS Platform / 新增教学平台接入"
-description: "Propose or coordinate adding a new LMS adapter (Moodle, Brightspace/D2L, Sakai, Gradescope, etc.) / 申请或共建新平台适配器"
+description: "Propose or coordinate adding a new LMS adapter (Brightspace/D2L, Google Classroom, Gradescope, Sakai, etc.) / 申请或共建新平台适配器"
 title: "[Platform]: "
 labels: ["platform:new", "enhancement"]
 body:
   - type: markdown
     attributes:
       value: |
-        在提交前建议阅读 [平台接入指南](https://github.com/zs-andy/lms-cli/blob/main/docs/ADDING_A_PLATFORM.md) 和 [架构说明](https://github.com/zs-andy/lms-cli/blob/main/docs/ARCHITECTURE.md)。
-        Please review [docs/ADDING_A_PLATFORM.md](https://github.com/zs-andy/lms-cli/blob/main/docs/ADDING_A_PLATFORM.md) and [docs/ARCHITECTURE.md](https://github.com/zs-andy/lms-cli/blob/main/docs/ARCHITECTURE.md) before proposing a new platform adapter.
+        现有内置平台为 Canvas、Blackboard 与 Moodle。在提交前建议阅读 [平台接入指南](https://github.com/zs-andy/lms-cli/blob/main/docs/ADDING_A_PLATFORM.md)、[演进架构](https://github.com/zs-andy/lms-cli/blob/main/docs/EVOLUTION.md) 和 [架构说明](https://github.com/zs-andy/lms-cli/blob/main/docs/ARCHITECTURE.md)。
+        Built-in platforms are Canvas, Blackboard, and Moodle. Please review [docs/ADDING_A_PLATFORM.md](https://github.com/zs-andy/lms-cli/blob/main/docs/ADDING_A_PLATFORM.md) and [docs/EVOLUTION.md](https://github.com/zs-andy/lms-cli/blob/main/docs/EVOLUTION.md) before proposing a new platform adapter.
 
   - type: input
     id: platform_name
     attributes:
       label: "LMS platform name / 目标教学平台"
-      placeholder: "e.g. Moodle, Brightspace (D2L), Sakai, Gradescope"
+      placeholder: "e.g. Brightspace (D2L), Google Classroom, Gradescope, Sakai"
     validations:
       required: true
 
@@ -28,8 +28,8 @@ body:
   - type: textarea
     id: auth_and_readonly
     attributes:
-      label: "Authentication & read-only scope / 认证方式与只读边界"
-      description: "How does authentication work (browser session cookies, personal token, OAuth)? Which read-only endpoints exist (courses, announcements, assignments, files, grades)?"
+      label: "Authentication, read-only scope & optional writes / 认证方式与工具范围"
+      description: "Which authModes fit (cookie / token / oauth PKCE)? Does it use subpath deployments? Which read-only endpoints exist, and are any opt-in draft/submit endpoints planned?"
     validations:
       required: true
 

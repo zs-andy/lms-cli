@@ -167,11 +167,11 @@ export async function getProfile(id?: string): Promise<Profile> {
   if (!p) throw new LmsError('PROFILE_NOT_FOUND', 'School/account profile not found.', 'Run lms setup to search your school or paste any LMS URL, or run lms profiles list.');
   return p;
 }
-export async function attachProfilePlatforms(
-  id: string | undefined,
+export function planAttachProfilePlatforms(
+  existing: Profile,
   additions: Partial<Record<Platform, string>>,
   options: { replace?: boolean } = {},
-) {
+): Profile {
   const entries = Object.entries(additions).filter(([, value]) => value !== undefined) as Array<[Platform, string]>;
   if (!entries.length) {
     throw new LmsError('BAD_INPUT', `Provide at least one platform URL (${platformIds.map(p => `--${p}`).join(', ')}).`);
@@ -184,19 +184,24 @@ export async function attachProfilePlatforms(
     if (!parsed.success) {
       throw new LmsError('BAD_INPUT', `${def.label}: ${parsed.error.issues[0]?.message ?? 'Invalid HTTPS URL.'}`);
     }
+    if (existing[platform] && existing[platform] !== parsed.data && !options.replace) {
+      throw new LmsError('PLATFORM_EXISTS', `Profile ${existing.id} already has ${platform} (${existing[platform]}). Pass --replace to update it.`);
+    }
     normalized[platform] = parsed.data;
   }
+  return ProfileSchema.parse({ ...existing, ...normalized });
+}
+export async function attachProfilePlatforms(
+  id: string | undefined,
+  additions: Partial<Record<Platform, string>>,
+  options: { replace?: boolean } = {},
+) {
   return locked(async () => {
     const c = await loadConfig();
     const index = c.profiles.findIndex(p => p.id === (id ?? c.active));
     if (index < 0) throw new LmsError('PROFILE_NOT_FOUND', 'Unknown profile. Run lms profiles list.');
     const existing = c.profiles[index]!;
-    for (const [platform, url] of Object.entries(normalized) as Array<[Platform, string]>) {
-      if (existing[platform] && existing[platform] !== url && !options.replace) {
-        throw new LmsError('PLATFORM_EXISTS', `Profile ${existing.id} already has ${platform} (${existing[platform]}). Pass --replace to update it.`);
-      }
-    }
-    const updated = ProfileSchema.parse({ ...existing, ...normalized });
+    const updated = planAttachProfilePlatforms(existing, additions, options);
     c.profiles[index] = updated;
     await atomicWrite(join(stateHome(), 'profiles.json'), JSON.stringify(c, null, 2));
     return {

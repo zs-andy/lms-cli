@@ -135,6 +135,7 @@ test('core routing files stay platform-agnostic with zero hardcoded platform ID 
     '../src/clients.ts',
     '../src/detect.ts',
     '../src/setup.ts',
+    '../src/school-selection.ts',
     '../src/auth/oauth.ts',
     '../src/auth/cookies.ts',
   ];

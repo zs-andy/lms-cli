@@ -4,7 +4,6 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import {
   addProfile,
-  attachProfilePlatforms,
   effectiveMaxUploadBytes,
   effectiveWriteMode,
   exportSchoolPreset,
@@ -27,7 +26,7 @@ import { publicError, LmsError } from './errors.js';
 import { platformFor } from './policy.js';
 import { authStatus, startLogin, finishLogin } from './auth/launch.js';
 import { runOAuthPkceLogin } from './auth/oauth.js';
-import { vault } from './vault.js';
+import { attachProfileWithVault, vault } from './vault.js';
 import { validateInWorker } from './auth/validate.js';
 import { LoginStore } from './auth/preferences.js';
 import { exportCalendar, listItems, upsertItems } from './items.js';
@@ -219,7 +218,7 @@ attachCmd.action(async (id, o) => {
     }
     additions[detected.platform] = detected.baseUrl;
   }
-  out(await attachProfilePlatforms(id ?? profileId(), additions, { replace: Boolean(o.replace) }));
+  out(await attachProfileWithVault(id ?? profileId(), additions, { replace: Boolean(o.replace) }));
 });
 profilesCommand.command('remove <id>').description('Remove a saved school profile and delete its local encrypted credentials')
   .option('-y, --yes', 'Confirm deleting the profile and its local credentials')
@@ -228,9 +227,7 @@ profilesCommand.command('remove <id>').description('Remove a saved school profil
       throw new LmsError('CONFIRMATION_REQUIRED', 'Pass --yes to remove a profile and its local credentials.');
     }
     const { removed, active } = await removeProfile(id);
-    for (const pl of platforms(removed)) {
-      await vault.remove(removed, pl).catch(() => {});
-    }
+    await vault.removeProfile(removed).catch(() => {});
     out({ ok: true, removed: removed.id, active, localCredentialsRemoved: true });
   });
 profilesCommand.command('export-preset [id]').description('Export a sanitized school preset JSON (zero credentials) to share with classmates or submit a PR to src/data/schools.json')

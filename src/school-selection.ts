@@ -1,7 +1,22 @@
 import { searchSchools, type SchoolMatch, type SchoolSearchOptions } from './schools.js';
-import { getPlatform } from './platforms/registry.js';
+import { getPlatform, platformDefinitions } from './platforms/registry.js';
 import { question } from './terminal.js';
 import { LmsError } from './errors.js';
+
+function onlineDirectoryLabels(platform?: string): string {
+  const defs = platform ? [getPlatform(platform)] : platformDefinitions;
+  return defs
+    .filter(def => def.discovery?.mode === 'online-directory')
+    .map(def => `${def.label} 官方目录`)
+    .join('、');
+}
+
+function sourceDisplayLabel(source: string): string {
+  if (source === 'preset') return '本地预设';
+  if (source === 'custom-catalog') return '本地自定义目录';
+  const matched = platformDefinitions.find(def => def.discovery?.sourceId === source);
+  return matched ? `${matched.label} 官方目录` : source;
+}
 
 export async function selectSchool(
   initialQuery: string | undefined,
@@ -10,8 +25,9 @@ export async function selectSchool(
   search = searchSchools,
   print = (message: string) => { process.stderr.write(`${message}\n`); },
 ): Promise<SchoolMatch | undefined> {
-  const localOnly = options.offline || (options.platform ? getPlatform(options.platform).discovery?.mode !== 'online-directory' : false);
-  print(localOnly ? '仅搜索本地学校预设。' : '联网搜索会将学校名称或域名发送给 Canvas 官方目录，不发送账号或凭据。');
+  const directories = onlineDirectoryLabels(options.platform);
+  const localOnly = options.offline || !directories;
+  print(localOnly ? '仅搜索本地学校预设。' : `联网搜索会将学校名称或域名发送给 ${directories}，不发送账号或凭据。`);
   let query = initialQuery;
   for (;;) {
     query ??= await ask('学校名称或域名（留空手动填写网址，q 取消）');
@@ -27,7 +43,7 @@ export async function selectSchool(
     if (!result.matches.length) print('当前来源没有返回匹配项，可更换关键词或手动填写学校网址。');
     else {
       result.matches.forEach((match, index) => {
-        const sourceLabel = match.source === 'preset' ? '本地预设' : match.source === 'custom-catalog' ? '本地自定义目录' : 'Canvas 官方目录';
+        const sourceLabel = sourceDisplayLabel(match.source);
         print(`${index + 1}. ${match.name} [${sourceLabel}]\n   ${Object.entries(match.platforms).map(([platform, origin]) => `${platform}: ${origin}`).join(' · ')}`);
       });
       print(result.note);

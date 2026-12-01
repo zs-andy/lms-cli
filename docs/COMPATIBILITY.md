@@ -31,6 +31,6 @@ Moodle 现已作为内置平台适配器接入（`--moodle https://<host>` 或�
 
 1. 在 [School Compatibility Roll Call Discussion](https://github.com/zs-andy/lms-cli/discussions) 留言打卡，或
 2. 使用 [School / LMS Support Request 模板](https://github.com/zs-andy/lms-cli/issues/new?template=school_support.yml) 提交实测报告，或
-3. 直接发起 PR 更新本文件（如希望加入内置预设，请同时附上学校官方公开的平台地址来源并修改 `src/config.ts`，见 [SCHOOLS.md](SCHOOLS.md)）。
+3. 直接发起 PR 更新本文件（如希望加入内置预设，可运行 `lms profiles export-preset --alias "简称" --region <两位地区码>` 生成零凭据 JSON，追加到 `src/data/schools.json` 并附上官方公开网址来源，见 [SCHOOLS.md](SCHOOLS.md)）。
 
 > 请勿在报告或 PR 中包含个人学号、密码、Cookie、令牌、成绩或私人课程内容。

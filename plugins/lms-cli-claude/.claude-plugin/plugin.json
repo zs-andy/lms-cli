@@ -1,7 +1,7 @@
 {
   "name": "lms-cli",
   "version": "0.4.7",
-  "description": "Multi-school Canvas / Blackboard CLI and Agent tools for school discovery, courses, announcements, assignments, feedback and schedules.",
+  "description": "Multi-school Canvas / Blackboard / Moodle CLI and Agent tools for school discovery, courses, announcements, assignments, feedback, downloads, and opt-in audited uploads/submissions.",
   "author": {
     "name": "zs-andy and contributors",
     "url": "https://github.com/zs-andy"
@@ -9,5 +9,5 @@
   "homepage": "https://github.com/zs-andy/lms-cli",
   "repository": "https://github.com/zs-andy/lms-cli",
   "license": "MIT",
-  "keywords": ["lms", "canvas", "blackboard", "education", "mcp", "multi-school"]
+  "keywords": ["lms", "canvas", "blackboard", "moodle", "education", "mcp", "multi-school"]
 }

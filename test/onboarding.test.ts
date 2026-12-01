@@ -10,6 +10,8 @@ import { detectInstalledClients } from '../src/clients.js';
 import { addProfile, attachProfilePlatforms, exportSchoolPreset, loadConfig, removeProfile } from '../src/config.js';
 import { SchoolCatalogEntrySchema } from '../src/school-catalog.js';
 import { chooseProfile } from '../src/setup.js';
+import { attachProfileWithVault, Vault } from '../src/vault.js';
+import { listItems, upsertItems } from '../src/items.js';
 import { LmsError } from '../src/errors.js';
 
 test('detectSchoolUrl extracts clean base URLs, subpaths, presets, and TLD timezones offline while blocking SSRF targets', async () => {
@@ -224,4 +226,58 @@ test('0-to-1 CLI onboarding via --url, detect, attach, export-preset, and remove
   assert.equal(created.canvas, 'https://canvas.paste.edu');
   assert.equal(created.moodle, 'https://elearn.paste.edu.cn/moodle');
   assert.equal(created.timezone, 'America/New_York');
+});
+
+test('attachProfileWithVault preserves unchanged sessions and local items, never copies credentials on --replace, and removeProfile cleans everything', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'lms-vault-migrate-'));
+  const prevHome = process.env.LMS_HOME;
+  process.env.LMS_HOME = home;
+  t.after(async () => {
+    if (prevHome === undefined) delete process.env.LMS_HOME;
+    else process.env.LMS_HOME = prevHome;
+    await rm(home, { recursive: true, force: true });
+  });
+
+  let memKey: Buffer | null = null;
+  const testVault = new Vault({
+    get: async () => memKey,
+    set: async key => { memKey = key; },
+  });
+
+  const initial = await addProfile({
+    id: 'dual-uni',
+    label: 'Dual Uni',
+    timezone: 'Asia/Hong_Kong',
+    canvas: 'https://canvas.dual.edu.hk',
+  });
+  await testVault.write(initial, 'canvas', { kind: 'cookie', value: 'canvas_session=synthetic-ok', validatedAt: '2026-12-01T00:00:00Z' });
+  await upsertItems(initial, [{
+    id: 'hw-1',
+    title: 'Lab 1',
+    kind: 'assignment',
+    due: '2026-12-10T15:00:00+08:00',
+    sources: [{ url: 'https://canvas.dual.edu.hk/courses/1', quote: 'Due Dec 10' }],
+  }], testVault);
+
+  // 1. Attaching Moodle preserves existing Canvas session + local items seamlessly!
+  const attached = await attachProfileWithVault('dual-uni', { moodle: 'https://elearn.dual.edu.hk/moodle' }, {}, testVault);
+  assert.equal(attached.profile.moodle, 'https://elearn.dual.edu.hk/moodle');
+  const migratedSession = await testVault.read<{ value: string }>(attached.profile, 'canvas');
+  assert.equal(migratedSession?.value.value, 'canvas_session=synthetic-ok');
+  assert.equal(await testVault.generation(initial, 'canvas'), null, 'Old vault slot must be cleaned up');
+  const migratedItems = await listItems(attached.profile, testVault);
+  assert.equal(migratedItems.length, 1);
+  assert.equal(migratedItems[0]?.id, 'hw-1');
+
+  // 2. Replacing Canvas URL MUST NOT copy old Canvas session to the new origin, while still preserving items!
+  const replaced = await attachProfileWithVault('dual-uni', { canvas: 'https://new-canvas.dual.edu.hk' }, { replace: true }, testVault);
+  assert.equal(await testVault.read(replaced.profile, 'canvas'), null, 'Credentials must never copy across a replaced origin');
+  assert.equal(await testVault.generation(attached.profile, 'canvas'), null, 'Old replaced-origin credentials must be purged');
+  assert.equal((await listItems(replaced.profile, testVault)).length, 1);
+
+  // 3. removeProfile cleans up both platform slots and local encrypted items
+  await testVault.write(replaced.profile, 'moodle', { kind: 'token', value: 'synthetic-moodle', validatedAt: '2026-12-01T00:00:00Z' });
+  await testVault.removeProfile(replaced.profile);
+  assert.equal(await testVault.generation(replaced.profile, 'moodle'), null);
+  assert.equal(await testVault.generation(replaced.profile, 'items'), null);
 });

@@ -207,7 +207,7 @@ export async function attachProfilePlatforms(
     return {
       ok: true,
       profile: updated,
-      note: '平台地址已保存。运行 lms auth login 或 lms setup 完成新平台授权检查。',
+      note: 'Platform URL saved. Run `lms auth login` or `lms setup` to authorize and verify the new platform.',
     };
   });
 }

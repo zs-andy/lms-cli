@@ -451,7 +451,7 @@ export async function runOAuthPkceLogin(options: {
     if (!options.noBrowser) {
       const opened = (options.openBrowser ?? openExternalBrowser)(authorizationUrl);
       if (!opened) {
-        process.stderr.write(`无法自动打开浏览器，请手动访问以下 HTTPS 授权地址：\n${authorizationUrl}\n`);
+        process.stderr.write(`Could not open the browser automatically. Open this HTTPS authorization URL manually:\n${authorizationUrl}\n`);
       }
     }
     const code = await callback.waitForCode;

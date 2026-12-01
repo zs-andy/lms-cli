@@ -19,15 +19,15 @@ export type SchoolSearchResult = {
 };
 
 function queryText(input: string): string {
-  if (typeof input !== 'string' || unsafeText.test(input)) throw new LmsError('BAD_INPUT', '请输入学校名称或域名，不含控制字符。');
+  if (typeof input !== 'string' || unsafeText.test(input)) throw new LmsError('BAD_INPUT', 'Enter a school name or domain without control characters.');
   const query = input.normalize('NFKC').trim();
-  if (query.length < 2 || query.length > 120 || /[\/@?#:]/.test(query)) throw new LmsError('BAD_INPUT', '搜索词需为 2–120 个字符的学校名称或域名；平台网址请通过手动配置输入。');
+  if (query.length < 2 || query.length > 120 || /[\/@?#:]/.test(query)) throw new LmsError('BAD_INPUT', 'Search query must be a 2-120 character school name or domain; pass full LMS URLs to `lms detect` or `lms setup --url`.');
   return query;
 }
 
 export async function searchSchools(input: string, options: SchoolSearchOptions = {}, fetcher: typeof fetch = fetch): Promise<SchoolSearchResult> {
   const query = queryText(input);
-  if (options.platform && !platformIds.includes(options.platform)) throw new LmsError('BAD_INPUT', `学校搜索支持 ${platformIds.join('、')}。`);
+  if (options.platform && !platformIds.includes(options.platform)) throw new LmsError('BAD_INPUT', `School search supports: ${platformIds.join(', ')}.`);
   const needle = query.toLocaleLowerCase();
   const matches: SchoolMatch[] = [];
   const allPresets = await listPresets();
@@ -50,7 +50,7 @@ export async function searchSchools(input: string, options: SchoolSearchOptions 
     }
   }
 
-  const sources: SchoolSearchResult['sources'] = [{ source: 'preset', status: 'ok', message: '随 CLI 分发的数据化学校配置（src/data/schools.json）。' }];
+  const sources: SchoolSearchResult['sources'] = [{ source: 'preset', status: 'ok', message: 'Bundled school presets distributed with lms-cli (src/data/schools.json).' }];
   const customStatus = await loadCustomSchoolCatalog(stateHome());
   if (customStatus.status === 'ok') {
     sources.push({ source: 'custom-catalog', status: 'ok', message: customStatus.message });
@@ -65,7 +65,7 @@ export async function searchSchools(input: string, options: SchoolSearchOptions 
   for (const def of targetPlatforms) {
     if (def.discovery?.mode === 'online-directory' && def.discovery.searchOnline) {
       if (options.offline) {
-        sources.push({ source: def.discovery.sourceId, status: 'offline', message: '已关闭联网搜索，仅显示本地预设。' });
+        sources.push({ source: def.discovery.sourceId, status: 'offline', message: 'Offline mode enabled; showing local presets only.' });
       } else {
         try {
           const rows = await def.discovery.searchOnline(query, fetcher);
@@ -86,16 +86,16 @@ export async function searchSchools(input: string, options: SchoolSearchOptions 
           sources.push({
             source: def.discovery.sourceId,
             status: 'unavailable',
-            message: def.discovery.unavailableMessage ?? `${def.label} 在线目录暂时不可用；可重试、选择本地预设或手动输入学校网址。`,
+            message: def.discovery.unavailableMessage ?? `${def.label} online directory is temporarily unavailable; retry, choose a local preset, or enter the school URL manually.`,
           });
         }
       }
     } else {
       const sourceId = def.discovery?.sourceId ?? `${def.id}-directory`;
-      const note = def.discovery?.note ?? `${def.label} 目前提供本地预设搜索和手动网址接入；未接入公开在线目录。`;
+      const note = def.discovery?.note ?? `${def.label} currently supports local preset search and manual URL setup; no public online directory is connected.`;
       sources.push({ source: sourceId, status: 'unsupported', message: note });
     }
   }
 
-  return { ok: true, query, matches, sources, partial: sources.some(s => s.status !== 'ok'), note: '搜索结果用于发现学校网址，不代表兼容性验证。保存前请核对学校和域名；授权后运行连接检查。同一站点的登录方式由学校页面选择。' };
+  return { ok: true, query, matches, sources, partial: sources.some(s => s.status !== 'ok'), note: 'Search results help discover school URLs and are not compatibility certifications. Verify the school and domain before saving, then run `lms check` after sign-in. SSO login options are chosen on your school page.' };
 }

@@ -73,7 +73,7 @@ test('a missing installer or checksum file is reported instead of offering an in
     const { fetcher } = recorder(url => url === downloads(missing) ? new Response('', { status: 404 }) : healthy(url) ?? apiDown(url));
     const info = await checkForUpdates({ fetcher, current: '0.4.3' });
     assert.equal(info.status, 'available'); assert.equal(info.asset, undefined); assert.equal(info.checksumUrl, undefined);
-    assert.match(info.message, /尚未发布/);
+    assert.match(info.message, /not yet published/i);
   }
 });
 

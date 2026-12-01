@@ -67,7 +67,7 @@ test('public MCP server handles discovery, denied writes, profile listing and sh
     assert.equal(callWriteDenied.isError, true); assert.match(JSON.stringify(callWriteDenied), /TOOL_NOT_ALLOWED/);
 
     assert(tools.some(t => t.name === 'lms_profile_add'));
-    const search = await client.callTool({ name: 'lms_school_search', arguments: { query: '理大', offline: true } });
+    const search = await client.callTool({ name: 'lms_school_search', arguments: { query: '\u7406\u5927', offline: true } });
     assert.equal(search.isError, false);
     const searchData = JSON.parse((search.content as any[])[0].text);
     assert.equal(searchData.matches[0].platforms.canvas, 'https://canvas.polyu.edu.hk');
@@ -120,7 +120,7 @@ test('CLI failure exit codes and JSON stay machine-readable', () => {
   const help = run(['init', '--help']);
   for (const definition of platformDefinitions) assert(help.stdout.includes(`--${definition.id} <origin>`));
   const otherSchool = run(['init', '--preset', 'other']); assert.equal(otherSchool.status, 1); assert.equal(JSON.parse(otherSchool.stdout).error.code, 'BAD_INPUT');
-  const search = run(['schools', 'search', '理大', '--offline', '--platform', 'blackboard']);
+  const search = run(['schools', 'search', '\u7406\u5927', '--offline', '--platform', 'blackboard']);
   assert.equal(search.status, 0, search.stderr); assert.equal(search.stderr, '');
   assert.deepEqual(JSON.parse(search.stdout).matches[0].platforms, { blackboard: 'https://learn.polyu.edu.hk' });
   const setupHelp = run(['setup', '--help']); assert.match(setupHelp.stdout, /--school/); assert.match(setupHelp.stdout, /--manual/);

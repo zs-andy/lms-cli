@@ -66,15 +66,22 @@ lms profiles export-preset --alias "学校简称"     # 导出脱敏预设 JSON 
 
 详见[学校搜索与多账号配置](docs/SCHOOLS.md)与[演进架构](docs/EVOLUTION.md)。
 
-### 3. 查询
+### 3. CLI 优先查询与第三方 Agent Harness 零插件接入
+
+无需在各个 Agent Harness 安装专用插件，任何具备命令行或标准 MCP 能力的第三方工具（OpenCode、Cline、Roo Code、Windsurf、Goose、Aider、Claude Code、Codex、Cursor 等）都可以直接驱动 `lms`：
 
 ```sh
-lms canvas courses
-lms blackboard courses
-lms overview --days 7 --fresh
+lms status                                        # 查看当前学校、登录与写权限状态
+lms overview --days 7 --fresh                     # 跨平台课程、通知与日程综合概览
+lms courses --compact                             # 跨平台自动汇总课程（单行压缩 JSON 省 Token）
+lms announcements --compact                       # 跨平台汇总通知
+lms batch --calls '[{"tool":"canvas_list_courses"}]' --compact  # 单进程并发执行 1-8 次只读查询
+lms download <idOrUrl> --directory ./downloads    # 支持相对路径，绝不覆盖已有文件
+lms capabilities --compact                        # 单条命令导出完整能力清单供第三方 Harness 自发现
+lms guide --mode cli --out AGENTS.md              # 导出与注册表实时同步的通用 Agent 使用指引
 ```
 
-运行已配置平台的命令即可。接入 Codex 后，在新任务中输入：
+隔离登录窗口支持自动识别系统语言，并可在窗口右上角一键实时切换 **EN / 中文** 双语界面。接入 Codex / Claude Code / Cursor 后也可直接用自然语言提问：
 
 > 整理本周课程和作业安排，同时检查老师通知中的调课和截止时间变更，附上来源。
 

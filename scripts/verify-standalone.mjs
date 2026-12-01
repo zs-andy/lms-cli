@@ -54,7 +54,7 @@ try {
   const prefix = process.platform === 'win32' ? ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(installRoot, 'bin', 'lms.ps1')] : [];
   const cli = args => run(command, [...prefix, ...args]);
   const doctor = JSON.parse(cli(['doctor'])); assert.equal(doctor.version, pkg.version); assert.equal(doctor.nativeKeyringModuleLoads, true); assert.equal(doctor.authorizationRuntimeInstalled, true); assert.equal(doctor.installation, 'managed');
-  const schools = JSON.parse(cli(['schools', 'search', '理大', '--offline']));
+  const schools = JSON.parse(cli(['schools', 'search', '\u7406\u5927', '--offline']));
   assert.equal(schools.ok, true); assert(schools.matches.some(s => s.id === 'preset:polyu'));
   assert.equal(existsSync(join(state, 'profiles.json')), false, 'Search must not create a school configuration.');
   const setup = ['setup', '--preset', 'polyu', '--yes', '--no-login', '--no-codex'];
@@ -71,7 +71,7 @@ try {
     for (const required of ['lms_update_check', 'lms_download_file', 'lms_school_detect', 'lms_profile_attach', 'lms_write', 'lms_audit_list']) {
       assert(tools.some(t => t.name === required), `Missing expected MCP tool: ${required}`);
     }
-    const search = await client.callTool({ name: 'lms_school_search', arguments: { query: '理大', offline: true } });
+    const search = await client.callTool({ name: 'lms_school_search', arguments: { query: '\u7406\u5927', offline: true } });
     assert.equal(search.isError, false); assert(JSON.parse(search.content[0].text).matches.length > 0);
     const result = await client.callTool({ name: 'lms_profiles', arguments: {} }); assert.equal(result.isError, false);
     const value = JSON.parse(result.content[0].text); assert.equal(value.profiles.length, 1); assert.equal(value.update.status, 'disabled');

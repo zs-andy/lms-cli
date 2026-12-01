@@ -66,18 +66,24 @@ lms connect mcp                   # 输出通用 MCP 配置 JSON（可加 --out 
 
 如需单独查看便携安装 MCP 配置，仍可运行 `lms mcp-config`（不修改任何客户端文件）。MCP 使用标准输入/输出通信，不混入终端提示。
 
-## 查询与按需开启写权限
+## 查询、第三方 Harness 零插件接入与按需写权限
+
+`lms` CLI 本身即可独立完成绝大多数 Agent 任务，无需依赖特定 Harness 插件（全局 `--compact` 可输出单行压缩 JSON 以节省上下文 Token）：
 
 ```sh
-lms canvas courses
-lms blackboard courses
-lms moodle courses
+lms status                        # 一览当前学校、平台、授权与写权限状态
+lms capabilities --compact        # 单条命令输出完整能力清单供第三方 Harness 自发现
+lms guide --mode cli              # 输出实时同步的纯 CLI Agent 操作指南（可加 --out AGENTS.md）
+lms courses --compact             # 跨平台自动汇总课程（同时支持 announcements/assignments/grades/calendar/todo/files）
+lms batch --calls '[{"tool":"canvas_list_courses"}]' --compact   # 单进程并发 1-8 次只读查询
 lms overview --days 7 --fresh
 lms tools --query feedback
 lms tools --name bb_get_grade_detail
 lms tools --include-writes        # 查看已审核写工具与当前写权限等级
 lms ask "本周有哪些作业截止？请检查老师通知并附来源。"
 ```
+
+隔离登录窗口支持 **EN / 中文** 双语切换（自动按系统语言启动，可随时点击窗口右上角切换按钮实时切换）。
 
 只运行已配置平台的命令。若学校允许个人令牌或官方机构 OAuth2 PKCE，可在终端使用 `lms auth token --platform canvas|moodle --stdin` 或 `lms auth oauth --platform canvas --client-id <id>` 私密授权。结构化查询默认输出 JSON；`lms ask` 输出自然语言回答，需要已登录的 Codex CLI。
 

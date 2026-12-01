@@ -167,7 +167,7 @@ async function stageClaudePlugin(): Promise<string> {
     const root = join(stateHome(), 'claude-integration');
     const marker = join(root, '.lms-managed');
     if (existsSync(root) && (!existsSync(marker) || await readFile(marker, 'utf8') !== 'lms-cli\n')) {
-      throw new LmsError('INSTALL_CONFLICT', 'Claude 接入目录不是本工具管理的目录，没有覆盖其中内容。');
+      throw new LmsError('INSTALL_CONFLICT', 'The Claude integration directory is not managed by lms-cli; nothing was overwritten.');
     }
     const source = resolveBundledClaudePluginDir();
     const stage = await mkdtemp(join(stateHome(), 'claude-stage-'));
@@ -207,8 +207,8 @@ export async function connectClaude(options: { desktop?: boolean; configPath?: s
     ...result,
     ...(pluginDir ? { pluginDir } : {}),
     note: options.desktop
-      ? '已写入 Claude Desktop MCP 配置。重启 Claude Desktop 即可使用 lms 工具；其他 MCP 服务未受影响。'
-      : '已写入 Claude Code MCP 配置并同步本机插件目录。新开 Claude Code 会话即可使用 lms 工具；其他 MCP 服务未受影响。',
+      ? 'Updated Claude Desktop MCP config. Restart Claude Desktop to use lms tools; other MCP servers were preserved.'
+      : 'Updated Claude Code MCP config and staged the local plugin directory. Start a new Claude Code session to use lms tools; other MCP servers were preserved.',
   };
 }
 
@@ -219,7 +219,7 @@ export async function connectCursor(options: { configPath?: string; replacePlugi
     ok: true,
     client: 'cursor' as const,
     ...result,
-    note: '已写入 Cursor MCP 配置。在 Cursor Settings → MCP 中刷新或重开窗口即可使用 lms 工具；其他 MCP 服务未受影响。',
+    note: 'Updated Cursor MCP config. Refresh MCP servers in Cursor Settings or reopen Cursor to use lms tools; other MCP servers were preserved.',
   };
 }
 
@@ -230,14 +230,14 @@ export async function connectGenericMcp(options: { out?: string; replacePlugin?:
       ok: true,
       client: 'mcp' as const,
       ...result,
-      note: '已将标准 MCP 配置合并写入目标文件；其他已有字段与服务保持不变。',
+      note: 'Merged standard MCP configuration into the target file; existing fields and servers were preserved.',
     };
   }
   return {
     ok: true,
     client: 'mcp' as const,
     config: mcpConfig(),
-    note: '可直接粘贴至 Windsurf、Zed、OpenCode、VS Code 等任意标准 MCP 客户端，或加 --out <path> 安全合并写入文件。',
+    note: 'Paste into Windsurf, Zed, OpenCode, VS Code, or any standard MCP host, or pass --out <path> to merge safely into a JSON file.',
   };
 }
 

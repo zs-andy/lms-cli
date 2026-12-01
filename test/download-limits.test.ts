@@ -53,7 +53,7 @@ test('a download that stops receiving data is aborted with a clear, non-INTERNAL
   const error = await failure(download(url, file, 1024 * 1024, { stallMs: 100, totalMs: 5000, attempts: 2, retryDelayMs: 5 }));
   assert(Date.now() - started < 2000, 'aborted soon after the stall limit, not at the total limit');
   assert(error instanceof LmsError); assert.equal(error.code, 'UPDATE_DOWNLOAD_FAILED');
-  assert.match(error.message, /没有收到数据/); assert.match(error.message, /当前版本保持不变/);
+  assert.match(error.message, /no data received/i); assert.match(error.message, /remains unchanged/i);
   assert.match(error.hint ?? '', /SHA256SUMS\.txt/);
   assert.equal(publicError(error).code, 'UPDATE_DOWNLOAD_FAILED');
 });
@@ -63,23 +63,23 @@ test('a download that keeps trickling is stopped by the total limit', async t =>
   const started = Date.now();
   const error = await failure(download(url, file, 1024 * 1024 * 1024, { stallMs: 1000, totalMs: 300 }));
   assert(Date.now() - started < 1500);
-  assert(error instanceof LmsError); assert.equal(error.code, 'UPDATE_DOWNLOAD_FAILED'); assert.match(error.message, /超过/);
+  assert(error instanceof LmsError); assert.equal(error.code, 'UPDATE_DOWNLOAD_FAILED'); assert.match(error.message, /exceeded/i);
 });
 
 test('a stall while waiting for the response headers is also aborted', async t => {
   // Like the real fetch, the pending request must reject when the abort signal fires.
   const file = await setup(t, (_target, signal) => new Promise<Response>((_resolve, reject) => signal?.addEventListener('abort', () => reject(new DOMException('This operation was aborted', 'AbortError')))));
   const error = await failure(download(url, file, 1024, { stallMs: 100, totalMs: 5000, attempts: 2, retryDelayMs: 5 }));
-  assert(error instanceof LmsError); assert.match(error.message, /没有收到数据/); assert.match(error.message, /已尝试 2 次/);
+  assert(error instanceof LmsError); assert.match(error.message, /no data received/i); assert.match(error.message, /2 attempts/);
 });
 
 test('network failures and oversized archives are reported as update download failures', async t => {
   const reset = await setup(t, () => { throw new TypeError('fetch failed'); });
   const networkError = await failure(download(url, reset, 1024, { stallMs: 1000, totalMs: 10_000, attempts: 2, retryDelayMs: 5 }));
-  assert(networkError instanceof LmsError); assert.equal(networkError.code, 'UPDATE_DOWNLOAD_FAILED'); assert.match(networkError.message, /网络中断/);
+  assert(networkError instanceof LmsError); assert.equal(networkError.code, 'UPDATE_DOWNLOAD_FAILED'); assert.match(networkError.message, /network interruption/i);
   const big = await setup(t, () => new Response(body({ every: 5, chunks: 5, size: 1024 })));
   const tooBig = await failure(download(url, big, 2000));
-  assert(tooBig instanceof LmsError); assert.equal(tooBig.code, 'UPDATE_DOWNLOAD_FAILED'); assert.match(tooBig.message, /大小上限/);
+  assert(tooBig instanceof LmsError); assert.equal(tooBig.code, 'UPDATE_DOWNLOAD_FAILED'); assert.match(tooBig.message, /maximum size limit/i);
 });
 
 test('redirect policy is unchanged: GitHub hosts are followed, anything else is refused', async t => {

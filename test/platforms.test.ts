@@ -134,6 +134,7 @@ test('core routing files stay platform-agnostic with zero hardcoded platform ID 
     '../src/adapter.ts',
     '../src/clients.ts',
     '../src/detect.ts',
+    '../src/guide.ts',
     '../src/setup.ts',
     '../src/school-selection.ts',
     '../src/auth/oauth.ts',
@@ -142,5 +143,27 @@ test('core routing files stay platform-agnostic with zero hardcoded platform ID 
   for (const rel of coreFiles) {
     const source = await readFile(new URL(rel, import.meta.url), 'utf8');
     assert.doesNotMatch(source, /['"](?:canvas|blackboard|moodle)['"]/i, `${rel} must not hardcode built-in platform IDs`);
+  }
+});
+
+test('source, script, and test code files contain zero CJK characters (localized GUI strings live in JSON locale resources)', async () => {
+  const cjk = /[\u3400-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]/;
+  async function scanDir(dirUrl: URL): Promise<string[]> {
+    const hits: string[] = [];
+    for (const entry of await readdir(dirUrl, { withFileTypes: true })) {
+      if (['node_modules', 'dist', '.git', 'release', 'release-cli'].includes(entry.name)) continue;
+      const child = new URL(entry.isDirectory() ? `${entry.name}/` : entry.name, dirUrl);
+      if (entry.isDirectory()) {
+        hits.push(...await scanDir(child));
+      } else if (/\.(?:ts|js|mjs|cjs|cts)$/.test(entry.name)) {
+        const content = await readFile(child, 'utf8');
+        if (cjk.test(content)) hits.push(child.pathname);
+      }
+    }
+    return hits;
+  }
+  for (const rootDir of ['../src/', '../scripts/', '../bin/', '../vendor/', '../test/']) {
+    const hits = await scanDir(new URL(rootDir, import.meta.url));
+    assert.deepEqual(hits, [], `Unexpected CJK characters in code files: ${hits.join(', ')}`);
   }
 });

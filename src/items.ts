@@ -36,6 +36,33 @@ export async function upsertItems(p: Profile, inputs: unknown, store: Vault = va
     return [...rows.values()];
   });
 }
+export async function setItemStatus(p: Profile, id: string, status: 'open' | 'done' | 'cancelled', store: Vault = vault): Promise<Item> {
+  if (!['open', 'done', 'cancelled'].includes(status)) {
+    throw new LmsError('BAD_INPUT', 'Status must be open, done, or cancelled.');
+  }
+  let target: Item | undefined;
+  await store.update<Item[]>(p, 'items', old => {
+    const list = [...(old ?? [])];
+    const index = list.findIndex(item => item.id === id);
+    if (index < 0) throw new LmsError('NOT_FOUND', `Local item "${id}" not found.`);
+    target = { ...list[index]!, status, updatedAt: new Date().toISOString() };
+    list[index] = target;
+    return list;
+  });
+  return target!;
+}
+export async function removeItem(p: Profile, id: string, store: Vault = vault): Promise<{ removed: string; remaining: number }> {
+  let remaining = 0;
+  await store.update<Item[]>(p, 'items', old => {
+    const list = [...(old ?? [])];
+    const index = list.findIndex(item => item.id === id);
+    if (index < 0) throw new LmsError('NOT_FOUND', `Local item "${id}" not found.`);
+    list.splice(index, 1);
+    remaining = list.length;
+    return list;
+  });
+  return { removed: id, remaining };
+}
 export function exportCalendar(p: Profile, items: Item[]) {
   const calendar = ical({ name: `${p.label} · LMS`, prodId: '//lms-cli//Canvas Blackboard CLI//EN' });
   const excluded: string[] = [];

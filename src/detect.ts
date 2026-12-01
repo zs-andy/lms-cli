@@ -117,23 +117,23 @@ export function suggestTimezoneForHost(hostname: string): { timezone: string; so
 function parseCandidateUrl(rawInput: string): URL {
   const trimmed = rawInput.trim();
   if (!trimmed || unsafeText.test(trimmed) || trimmed.length > 2048) {
-    throw new LmsError('BAD_INPUT', '请输入有效的学校平台网址。');
+    throw new LmsError('BAD_INPUT', 'Enter a valid school LMS URL.');
   }
   const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
   let parsed: URL;
   try {
     parsed = new URL(withScheme);
   } catch {
-    throw new LmsError('BAD_INPUT', '网址格式无效，请粘贴完整的 https:// 学校学习平台链接。');
+    throw new LmsError('BAD_INPUT', 'Invalid URL format. Paste a full https:// school LMS URL.');
   }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    throw new LmsError('BAD_INPUT', '仅支持 HTTPS 学校网址。');
+    throw new LmsError('BAD_INPUT', 'Only HTTPS school URLs are supported.');
   }
   if (parsed.username || parsed.password) {
-    throw new LmsError('BAD_INPUT', '网址中不能包含账号或密码。');
+    throw new LmsError('BAD_INPUT', 'URL must not contain embedded credentials.');
   }
   if (!isPublicHostname(parsed.hostname)) {
-    throw new LmsError('BAD_INPUT', '请使用公开的学校域名，不支持 IP 地址或本机内部域名。');
+    throw new LmsError('BAD_INPUT', 'Use a public school domain; IP addresses and internal hostnames are not supported.');
   }
   // Always upgrade http:// to https:// and strip default HTTP/HTTPS ports for clean origins.
   if (parsed.port === '80' || parsed.port === '443') parsed.port = '';
@@ -179,7 +179,7 @@ function heuristicDetect(parsed: URL): { platform: Platform | null; baseUrl: str
     platform: null,
     baseUrl: extractCandidateSubpathBase(parsed),
     confidence: 'low',
-    reason: '仅凭网址无法直接确定平台类型。',
+    reason: 'Could not determine the LMS platform from the URL alone.',
   };
 }
 
@@ -294,7 +294,7 @@ export async function detectSchoolUrl(
         suggestedTimezone: preset.profile.timezone,
         timezoneSource: 'preset',
         confidence: 'high',
-        reason: `已匹配学校预设 "${preset.name}"（${preset.profile.label}）。`,
+        reason: `Matched school preset "${preset.name}" (${preset.profile.label}).`,
         probed: false,
         platforms: presetPlatforms,
       };

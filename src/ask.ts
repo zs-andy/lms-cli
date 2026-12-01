@@ -38,7 +38,7 @@ export async function ask(p: Profile, question: string, model?: string) {
   const { command, prefix } = codexExecutable();
   const args = [...prefix, ...codexArguments(p, cwd, output)]; if (model) args.splice(args.length - 1, 0, '--model', model);
   try {
-    process.stderr.write('正在通过 Codex 查询 LMS；学校内容会交由你的 Codex 模型处理。\n');
+    process.stderr.write('Querying LMS via Codex; school content will be processed by your Codex model.\n');
     await new Promise<void>((resolve, reject) => {
       const child = spawn(command, args, { shell: false, stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
       // Avoid streaming private document bodies / internal transcripts into terminal logs.

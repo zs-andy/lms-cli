@@ -23,11 +23,13 @@ export function createRegistry(definitions: readonly PlatformDefinition[]) {
   const byWriteTool = new Map<string, RegisteredWriteTool>();
   const seenDownloadFields = new Map<string, string>();
   const reserved = new Set([
-    'all', 'id', 'label', 'timezone', 'preset', 'profile', 'json', 'help', 'version',
-    'init', 'presets', 'profiles', 'auth', 'tools', 'download', 'call', 'overview',
-    'check', 'ask', 'mcp', 'mcp-config', 'items', 'doctor', 'setup', 'connect', 'update',
-    'schools', 'school', 'platform', 'offline', 'manual', 'writes', 'write', 'upload',
-    'submit', 'reply', 'audit', 'oauth', 'detect', 'constructor', 'prototype', '__proto__',
+    'all', 'id', 'label', 'timezone', 'preset', 'profile', 'json', 'compact', 'help', 'version',
+    'init', 'presets', 'profiles', 'auth', 'tools', 'download', 'call', 'batch', 'query', 'overview',
+    'courses', 'announcements', 'assignments', 'grades', 'calendar', 'todo', 'files',
+    'check', 'status', 'guide', 'capabilities', 'ask', 'mcp', 'mcp-config', 'items', 'doctor',
+    'setup', 'connect', 'update', 'schools', 'school', 'platform', 'offline', 'manual',
+    'writes', 'write', 'upload', 'submit', 'reply', 'audit', 'oauth', 'detect',
+    'constructor', 'prototype', '__proto__',
   ]);
   for (const definition of definitions) {
     const fail = (reason: string): never => { throw new Error(`Invalid platform ${definition.id}: ${reason}`); };

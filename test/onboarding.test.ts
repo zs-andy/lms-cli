@@ -150,10 +150,10 @@ test('profile attach, remove, and exportSchoolPreset support multi-platform upgr
   assert.equal(replaced.profile.canvas, 'https://canvas2.unia.edu.hk');
 
   // Exported preset validates strictly against SchoolCatalogEntrySchema and has zero secrets
-  const preset = exportSchoolPreset(replaced.profile, { aliases: ['甲大学', 'UniA'], region: 'hk', authHint: 'Entra SSO' });
+  const preset = exportSchoolPreset(replaced.profile, { aliases: ['\u7532\u5927\u5b66', 'UniA'], region: 'hk', authHint: 'Entra SSO' });
   const validated = SchoolCatalogEntrySchema.parse(preset);
   assert.equal(validated.region, 'HK');
-  assert.deepEqual(validated.aliases, ['甲大学', 'UniA']);
+  assert.deepEqual(validated.aliases, ['\u7532\u5927\u5b66', 'UniA']);
 
   // Removing active profile promotes the next profile cleanly
   const removed = await removeProfile('uni-a');

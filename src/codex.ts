@@ -18,7 +18,7 @@ export type CodexRunner = (args: string[]) => Promise<any>;
 export function codexExecutable(): Executable {
   if (process.env.LMS_CODEX_BIN) {
     const value = process.env.LMS_CODEX_BIN;
-    if (!isAbsolute(value) || !existsSync(value) || /\.(cmd|bat)$/i.test(value)) throw new LmsError('CODEX_UNAVAILABLE', 'LMS_CODEX_BIN 必须指向真实 Codex 可执行文件的绝对路径，不是 .cmd 或 shell 命令。');
+    if (!isAbsolute(value) || !existsSync(value) || /\.(cmd|bat)$/i.test(value)) throw new LmsError('CODEX_UNAVAILABLE', 'LMS_CODEX_BIN must be an absolute path to the real Codex executable, not a .cmd or shell shim.');
     return { command: value, prefix: [] };
   }
   const appCandidates = process.platform === 'darwin' ? [
@@ -34,7 +34,7 @@ export function codexExecutable(): Executable {
     const script = join(dir, 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
     if (existsSync(script)) return { command: process.execPath, prefix: [script] };
   }
-  throw new LmsError('CODEX_UNAVAILABLE', '未找到可运行的 Codex。学校配置已保留。', '安装并登录 Codex，或通过 LMS_CODEX_BIN 指定其可执行文件，然后重跑 lms setup。只用 CLI 可加 --no-codex。');
+  throw new LmsError('CODEX_UNAVAILABLE', 'No runnable Codex executable was found. Your school profiles were preserved.', 'Install and sign in to Codex, or set LMS_CODEX_BIN to its executable, then re-run lms connect codex. For standalone CLI usage, pass --client none.');
 }
 
 export function makeCodexRunner(executable = codexExecutable()): CodexRunner {
@@ -44,11 +44,11 @@ export function makeCodexRunner(executable = codexExecutable()): CodexRunner {
     const timer = setTimeout(() => { child.kill(); }, 30_000);
     child.stdout.on('data', data => { output += data.toString(); if (output.length > 1024 * 1024) { exceeded = true; child.kill(); } });
     child.stderr.on('data', () => {}); // Never expose arbitrary client diagnostics/config contents.
-    child.once('error', () => { clearTimeout(timer); reject(new LmsError('CODEX_UNAVAILABLE', '无法启动 Codex，请检查安装或 LMS_CODEX_BIN。')); });
+    child.once('error', () => { clearTimeout(timer); reject(new LmsError('CODEX_UNAVAILABLE', 'Could not start Codex. Check your installation or LMS_CODEX_BIN.')); });
     child.once('close', code => {
       clearTimeout(timer);
-      if (code !== 0 || exceeded) return reject(new LmsError('CODEX_CONNECT_FAILED', 'Codex 插件操作未完成。已有学校数据没有删除。', '请更新 Codex 后重跑 lms setup；本项目要求 codex plugin 命令支持本地市场。'));
-      try { resolve(JSON.parse(output)); } catch { reject(new LmsError('CODEX_PROTOCOL', 'Codex 未返回支持的 JSON 格式，请更新 Codex 后重试。')); }
+      if (code !== 0 || exceeded) return reject(new LmsError('CODEX_CONNECT_FAILED', 'Codex plugin setup did not complete. Existing school data was not deleted.', 'Update Codex and re-run lms connect codex; local marketplace support in `codex plugin` is required.'));
+      try { resolve(JSON.parse(output)); } catch { reject(new LmsError('CODEX_PROTOCOL', 'Codex did not return valid JSON output. Update Codex and retry.')); }
     });
   });
 }
@@ -56,15 +56,15 @@ export function makeCodexRunner(executable = codexExecutable()): CodexRunner {
 export async function connectCodex(options: { replacePlugin?: boolean; runner?: CodexRunner } = {}) {
   const run = options.runner ?? makeCodexRunner();
   const list = await run(['plugin', 'list', '--json']);
-  if (!Array.isArray(list.installed)) throw new LmsError('CODEX_PROTOCOL', '无法确定已安装插件，已停止以避免重复安装。');
+  if (!Array.isArray(list.installed)) throw new LmsError('CODEX_PROTOCOL', 'Could not determine installed Codex plugins; stopped to avoid duplicate installation.');
   const conflicts = list.installed.filter((p: any) => p.name === 'lms-cli' && p.enabled !== false && p.pluginId !== LOCAL_PLUGIN);
-  if (conflicts.length && !options.replacePlugin) throw new LmsError('PLUGIN_CONFLICT', `发现旧的 lms-cli 插件：${conflicts.map((p: any) => p.pluginId).join(', ')}。`, '确认替换这些同名插件后运行 lms setup --replace-plugin；学校配置和凭据不会删除。其他插件不受影响。');
-  if (conflicts.some((p: any) => typeof p.pluginId !== 'string' || !/^lms-cli@[a-z0-9-]+$/.test(p.pluginId))) throw new LmsError('PLUGIN_CONFLICT', '旧插件标识无法安全识别，请在 Codex 中手动处理。');
+  if (conflicts.length && !options.replacePlugin) throw new LmsError('PLUGIN_CONFLICT', `Found existing lms-cli plugin(s): ${conflicts.map((p: any) => p.pluginId).join(', ')}.`, 'Re-run with --replace-plugin to replace these same-name plugins safely; school profiles, credentials, and other plugins are preserved.');
+  if (conflicts.some((p: any) => typeof p.pluginId !== 'string' || !/^lms-cli@[a-z0-9-]+$/.test(p.pluginId))) throw new LmsError('PLUGIN_CONFLICT', 'Existing plugin identifier could not be verified safely; remove it manually in Codex.');
 
   return locked(async () => {
     const root = join(stateHome(), 'codex-integration');
     const marker = join(root, '.lms-managed');
-    if (existsSync(root) && (!existsSync(marker) || await readFile(marker, 'utf8') !== 'lms-cli\n')) throw new LmsError('INSTALL_CONFLICT', 'Codex 接入目录不是本工具管理的目录，没有覆盖其中内容。');
+    if (existsSync(root) && (!existsSync(marker) || await readFile(marker, 'utf8') !== 'lms-cli\n')) throw new LmsError('INSTALL_CONFLICT', 'The Codex integration directory is not managed by lms-cli; nothing was overwritten.');
     const source = fileURLToPath(new URL('../../plugins/lms-cli/', import.meta.url));
     const stage = await mkdtemp(join(stateHome(), 'codex-stage-'));
     let staged = true;
@@ -81,7 +81,7 @@ export async function connectCodex(options: { replacePlugin?: boolean; runner?: 
       await atomicWrite(join(plugin, '.mcp.json'), JSON.stringify(config, null, 2));
       await mkdir(join(stage, '.agents', 'plugins'), { recursive: true });
       // A dedicated generated marketplace avoids editing the user's personal marketplace or TOML.
-      await atomicWrite(join(stage, '.agents', 'plugins', 'marketplace.json'), JSON.stringify({ name: LOCAL_MARKETPLACE, interface: { displayName: 'lms-cli · 本机安装' }, plugins: [{ name: 'lms-cli', source: { source: 'local', path: './plugins/lms-cli' }, policy: { installation: 'AVAILABLE', authentication: 'ON_INSTALL' }, category: 'Productivity' }] }, null, 2));
+      await atomicWrite(join(stage, '.agents', 'plugins', 'marketplace.json'), JSON.stringify({ name: LOCAL_MARKETPLACE, interface: { displayName: 'lms-cli (Local Install)' }, plugins: [{ name: 'lms-cli', source: { source: 'local', path: './plugins/lms-cli' }, policy: { installation: 'AVAILABLE', authentication: 'ON_INSTALL' }, category: 'Productivity' }] }, null, 2));
       await atomicWrite(join(stage, '.lms-managed'), 'lms-cli\n');
       const backup = `${root}.previous-${randomUUID()}`;
       if (existsSync(root)) await rename(root, backup);
@@ -91,9 +91,9 @@ export async function connectCodex(options: { replacePlugin?: boolean; runner?: 
       await run(['plugin', 'marketplace', 'add', root, '--json']);
       await run(['plugin', 'add', LOCAL_PLUGIN, '--json']);
       const verified = await run(['plugin', 'list', '--json']);
-      if (!verified.installed?.some((p: any) => p.pluginId === LOCAL_PLUGIN && p.enabled !== false && p.version === manifest.version)) throw new LmsError('CODEX_CONNECT_FAILED', '未能验证新版插件已启用；请重跑 lms setup。旧插件尚未移除。');
+      if (!verified.installed?.some((p: any) => p.pluginId === LOCAL_PLUGIN && p.enabled !== false && p.version === manifest.version)) throw new LmsError('CODEX_CONNECT_FAILED', 'Could not verify the updated Codex plugin is enabled. Re-run lms connect codex; previous plugins were not removed.');
       for (const old of conflicts) await run(['plugin', 'remove', old.pluginId, '--json']);
-      return { ok: true, plugin: LOCAL_PLUGIN, version: manifest.version, removed: conflicts.map((p: any) => p.pluginId), note: '已连接。请新建一个 Codex 任务使用 lms-cli；无需修改 PATH 或复制 MCP 配置。' };
+      return { ok: true, plugin: LOCAL_PLUGIN, version: manifest.version, removed: conflicts.map((p: any) => p.pluginId), note: 'Connected. Start a new Codex task to use lms-cli; no PATH edits or manual MCP config copy required.' };
     } finally { if (staged) await rm(stage, { recursive: true, force: true }); }
   });
 }

@@ -63,19 +63,19 @@ export async function loadCustomSchoolCatalog(
     raw = await readFile(filePath, 'utf8');
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-      return { entries: [], status: 'none', message: '未配置本地自定义学校目录。' };
+      return { entries: [], status: 'none', message: 'No local custom school catalog configured.' };
     }
-    return { entries: [], status: 'invalid', message: '本地自定义学校目录不可读，已跳过。' };
+    return { entries: [], status: 'invalid', message: 'Local custom school catalog could not be read and was skipped.' };
   }
   if (Buffer.byteLength(raw, 'utf8') > 512 * 1024) {
-    return { entries: [], status: 'invalid', message: '本地自定义学校目录超过 512 KiB 限制，已跳过。' };
+    return { entries: [], status: 'invalid', message: 'Local custom school catalog exceeds the 512 KiB limit and was skipped.' };
   }
   try {
     const parsed = SchoolCatalogSchema.parse(JSON.parse(raw));
     const builtInIds = new Set(bundledSchoolCatalog.map(s => s.id));
     const entries = parsed.schools.filter(s => !builtInIds.has(s.id));
-    return { entries, status: 'ok', message: `已加载 ${entries.length} 条本地自定义学校预设。` };
+    return { entries, status: 'ok', message: `Loaded ${entries.length} local custom school preset(s).` };
   } catch {
-    return { entries: [], status: 'invalid', message: '本地自定义学校目录格式无效，已跳过；请核对 schema。' };
+    return { entries: [], status: 'invalid', message: 'Local custom school catalog format is invalid and was skipped; check the schema.' };
   }
 }

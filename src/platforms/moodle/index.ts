@@ -119,7 +119,7 @@ export const moodle = {
   discovery: {
     mode: 'preset-and-manual',
     sourceId: 'moodle-directory',
-    note: 'Moodle 目前支持本地预设搜索或通过学校 HTTPS 根网址/子路径（如 https://school.edu/moodle）手动接入；未接入公开在线目录。',
+    note: 'Moodle supports local preset search and manual HTTPS root or subpath URL configuration (e.g. https://school.edu/moodle); no public online directory is connected.',
   },
   detect: {
     matchUrl: parsed => {
@@ -132,15 +132,15 @@ export const moodle = {
           baseUrl,
           confidence: /^moodle\d*\./.test(host) || /(?:moodle|course\/view\.php|mod\/|login\/index\.php|webservice\/)/i.test(path) ? 'high' : 'medium',
           reason: baseUrl !== parsed.origin
-            ? `根据网址特征识别为 Moodle（含子路径 ${new URL(baseUrl).pathname}）。`
-            : '根据网址特征识别为 Moodle，并已提取平台根地址。',
+            ? `Identified as Moodle from URL patterns (preserving subpath ${new URL(baseUrl).pathname}).`
+            : 'Identified as Moodle from URL patterns and extracted the clean platform root.',
         };
       }
       return null;
     },
     matchRootResponse: ({ cookies, location, body, candidateBase }) => {
       if (cookies.includes('moodlesession') || /M\.cfg\s*=/.test(body) || /name=["']logintoken["']/i.test(body) || /\/login\/index\.php/i.test(location)) {
-        return { reason: '通过公开页面特征识别为 Moodle。', baseUrl: candidateBase };
+        return { reason: 'Identified as Moodle from public page markers.', baseUrl: candidateBase };
       }
       return null;
     },
@@ -150,7 +150,7 @@ export const moodle = {
         relativeToBase: true,
         match: ({ cookies, location, body, candidateBase }) => {
           if (cookies.includes('moodlesession') || /M\.cfg\s*=/.test(body) || /name=["']logintoken["']/i.test(body) || /\/login\/index\.php/i.test(location)) {
-            return { reason: '通过 Moodle 登录页特征识别为 Moodle。', baseUrl: candidateBase };
+            return { reason: 'Identified as Moodle from its public login page markers.', baseUrl: candidateBase };
           }
           return null;
         },

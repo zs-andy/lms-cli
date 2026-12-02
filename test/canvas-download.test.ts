@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { saveCanvasFile } from '../vendor/canvas/src/download.js';
 import { listCourseFiles } from '../vendor/canvas/src/files.js';
 import { Backend } from '../src/backend.js';
-import { polyu } from '../src/config.js';
+import { bundledPresetProfile } from '../src/config.js';
+const polyu = bundledPresetProfile('polyu');
 
 process.env.CANVAS_BASE_URL = 'https://school.example.edu';
 process.env.CANVAS_API_TOKEN = 'synthetic-test-token';

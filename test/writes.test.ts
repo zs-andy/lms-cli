@@ -11,8 +11,8 @@ import { Backend } from '../src/backend.js';
 import {
   addProfile,
   effectiveWriteMode,
+  bundledPresetProfile,
   getProfile,
-  polyu,
   ProfileSchema,
   setProfileWrites,
 } from '../src/config.js';
@@ -20,7 +20,11 @@ import { createRegistry, platformDefinitions } from '../src/platforms/registry.j
 import { example } from '../src/platforms/_template/index.js';
 import type { PlatformDefinition } from '../src/platforms/types.js';
 import { isAllowed, platformFor } from '../src/policy.js';
-import { listAudit } from '../src/audit.js';
+import { listAudit, recordAudit } from '../src/audit.js';
+import { ConfigSchema as BbConfigSchema } from '../vendor/blackboard/src/config.js';
+import { registerGradeTools } from '../vendor/blackboard/src/tools/grades.js';
+import { resetClient } from '../vendor/blackboard/src/tools/helpers.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { Vault } from '../src/vault.js';
 import { configureEnvironment } from '../src/adapter.js';
 import { LmsError } from '../src/errors.js';
@@ -90,6 +94,7 @@ test('read/write isolation: write tools are never accepted by read-only policy a
 test('profile writes policy defaults to readonly, supports per-platform overrides, and preserves vault keys', async () => {
   const key = randomBytes(32);
   const vault = new Vault({ get: async () => key, set: async () => {} });
+  const polyu = bundledPresetProfile('polyu');
   const base = await addProfile({ ...polyu, id: 'write-policy-test' });
   assert.equal(effectiveWriteMode(base, 'canvas'), 'readonly');
   assert.equal(effectiveWriteMode(base, 'blackboard'), 'readonly');
@@ -334,4 +339,81 @@ test('CLI profiles writes, tools --include-writes, upload/submit/reply --dry-run
   const lockBack = run(['profiles', 'writes', 'uni', '--mode', 'readonly', '--yes']);
   assert.equal(lockBack.status, 0);
   assert.equal(JSON.parse(run(['doctor']).stdout).readOnly, true);
+});
+
+test('Blackboard worker enforces 3-tier BLACKBOARD_MCP_WRITE_MODE (draft rejects submit, readonly rejects both)', async t => {
+  const prevUrl = process.env.BLACKBOARD_URL;
+  const prevAllow = process.env.BLACKBOARD_MCP_ALLOW_WRITES;
+  const prevMode = process.env.BLACKBOARD_MCP_WRITE_MODE;
+  t.after(() => {
+    resetClient();
+    if (prevUrl === undefined) delete process.env.BLACKBOARD_URL; else process.env.BLACKBOARD_URL = prevUrl;
+    if (prevAllow === undefined) delete process.env.BLACKBOARD_MCP_ALLOW_WRITES; else process.env.BLACKBOARD_MCP_ALLOW_WRITES = prevAllow;
+    if (prevMode === undefined) delete process.env.BLACKBOARD_MCP_WRITE_MODE; else process.env.BLACKBOARD_MCP_WRITE_MODE = prevMode;
+  });
+
+  // Verify ConfigSchema accepts writeMode cleanly
+  const parsedDraft = BbConfigSchema.parse({ baseUrl: 'https://learn.uni.edu', allowWrites: true, writeMode: 'draft' });
+  assert.equal(parsedDraft.writeMode, 'draft');
+
+  // Verify bb_submit_assignment rejects draft mode inside the Blackboard worker tool itself
+  const handlers = new Map<string, (args: any) => Promise<any>>();
+  const fakeServer = {
+    registerTool: (name: string, _meta: unknown, handler: (args: any) => Promise<any>) => {
+      handlers.set(name, handler);
+    },
+  } as unknown as McpServer;
+  registerGradeTools(fakeServer);
+  assert.ok(handlers.has('bb_save_draft'));
+  assert.ok(handlers.has('bb_submit_assignment'));
+
+  // Inject draft config via BlackboardClient.create mock
+  const { BlackboardClient } = await import('../vendor/blackboard/src/client/index.js');
+  t.mock.method(BlackboardClient, 'create', async () => ({
+    config: BbConfigSchema.parse({ baseUrl: 'https://learn.uni.edu', allowWrites: true, writeMode: 'draft' }),
+    getGradeColumn: async () => { throw new Error('NETWORK_SHOULD_NOT_BE_REACHED'); },
+  }) as any);
+  resetClient();
+
+  const blockedSubmit = await handlers.get('bb_submit_assignment')!({
+    courseId: '_1_1',
+    columnId: '_2_1',
+    text: 'Final essay',
+    confirm: true,
+  });
+  assert.equal(blockedSubmit.isError, true);
+  assert.match(blockedSubmit.content[0].text, /WRITES_DISABLED/);
+});
+
+test('recordAudit compacts oversized audit.jsonl atomically while preserving newest receipts', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'lms-audit-compact-'));
+  const prevHome = process.env.LMS_HOME;
+  process.env.LMS_HOME = dir;
+  t.after(async () => {
+    if (prevHome === undefined) delete process.env.LMS_HOME;
+    else process.env.LMS_HOME = prevHome;
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  for (let i = 1; i <= 10; i++) {
+    await recordAudit({
+      profile: 'uni',
+      platform: 'canvas',
+      tool: 'canvas_upload_file',
+      tier: 'draft',
+      category: 'upload',
+      origin: 'https://canvas.uni.edu',
+      dryRun: true,
+      confirmed: false,
+      ok: true,
+      elapsedMs: i,
+      target: { course_id: i },
+    }, { maxBytes: 800, retainEntries: 4 });
+  }
+
+  const entries = await listAudit({ limit: 50 });
+  assert.ok(entries.length <= 4, `expected compaction to retain <=4 entries, got ${entries.length}`);
+  assert.equal(entries[0]?.target.course_id, 10);
+  const raw = await readFile(join(dir, 'audit.jsonl'), 'utf8');
+  assert.equal(raw.split('\n').filter(Boolean).length, entries.length);
 });

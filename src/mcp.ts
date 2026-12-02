@@ -17,7 +17,7 @@ import {
   type Profile,
 } from './config.js';
 import { VERSION } from './version.js';
-import { authStatus, startLogin, waitLogin } from './auth/launch.js';
+import { authRemediationHint, authStatus, startLogin, waitLogin } from './auth/launch.js';
 import { LmsError, publicError } from './errors.js';
 import { assertWritePermitted, platformFor, workflowInstructions } from './policy.js';
 import { exportCalendar, ItemInput, listItems, upsertItems } from './items.js';
@@ -25,41 +25,74 @@ import { checkForUpdates, sessionUpdate } from './updates.js';
 import { searchSchools } from './schools.js';
 import { detectSchoolUrl } from './detect.js';
 import { attachProfileWithVault } from './vault.js';
-import { getPlatform, isLocalFileTool, platformDefinitions } from './platforms/registry.js';
+import { getPlatform, isLocalFileTool, platformDefinitions, platformSupportsCookieLogin } from './platforms/registry.js';
 import { listAudit } from './audit.js';
 
 const profile = ProfileId.optional().describe('School/account profile ID. Omit for active profile.');
 const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: true };
-type AuthResult = { ok: false; error: { code: 'AUTH_REQUIRED'; message: string; hint: string }; authorization: unknown; note: string };
+type AuthResult = { ok: false; error: { code: 'AUTH_REQUIRED'; message: string; hint: string }; authorization?: unknown; note: string };
 
 /**
  * Gate all upstream reads/writes on local authorization. This is intentionally a
  * metadata check, not a live network probe: it avoids a second LMS request and
- * opens the isolated authorization app as soon as a query needs credentials.
+ * opens the isolated authorization app only for cookie-capable platforms.
  */
 async function requireAuthorization(p: Profile, requested: PlatformName[]): Promise<AuthResult | null> {
   for (const platform of requested) if (!p[platform]) throw new LmsError('NOT_CONFIGURED', 'That platform is not configured for this profile.');
   const status = await authStatus(p);
   const missing = requested.filter(platform => !status.platforms.find(s => s.platform === platform)?.authorized);
   if (!missing.length) return null;
-  const job = startLogin(p, missing.length === platforms(p).length ? undefined : missing[0]);
+  const cookieMissing = missing.filter(platformSupportsCookieLogin);
+  const nonCookieMissing = missing.filter(pl => !platformSupportsCookieLogin(pl));
+  if (!cookieMissing.length) {
+    return {
+      ok: false,
+      error: {
+        code: 'AUTH_REQUIRED',
+        message: `Sign in to ${nonCookieMissing.join(' and ')} before accessing this LMS data.`,
+        hint: nonCookieMissing.map(pl => authRemediationHint(p.id, pl)).join(' '),
+      },
+      note: 'No password, MFA code, Cookie or token is requested in chat. Complete OAuth or token authorization privately in your terminal, then retry.',
+    };
+  }
+  const allCookie = platforms(p).filter(platformSupportsCookieLogin);
+  const job = startLogin(p, cookieMissing.length === allCookie.length ? undefined : cookieMissing[0]);
+  const nonCookieHint = nonCookieMissing.length
+    ? ` Also authorize ${nonCookieMissing.join(', ')}: ${nonCookieMissing.map(pl => authRemediationHint(p.id, pl)).join(' ')}`
+    : '';
   return {
     ok: false,
     error: {
       code: 'AUTH_REQUIRED',
       message: `Sign in to ${missing.join(' and ')} before accessing this LMS data.`,
-      hint: job.background
+      hint: (job.background
         ? 'Background authorization has been started without visible windows. Wait with lms_auth_wait, then retry the original request. If it is cancelled, run lms auth login interactively with LMS_AUTH_BACKGROUND unset.'
-        : 'The authorization window has been opened. Complete school login and MFA there, then retry the original request.',
+        : 'The authorization window has been opened. Complete school login and MFA there, then retry the original request.') + nonCookieHint,
     },
     authorization: job,
     note: 'No password, MFA code, Cookie or token is requested in chat. Authorization is complete only after encrypted credentials are verified locally.',
   };
 }
 
-function attachAuthorization<T extends { error?: { code?: string } }>(result: T, p: Profile, requested: PlatformName[]) {
+async function attachAuthorization<T extends { error?: { code?: string } }>(result: T, p: Profile, requested: PlatformName[]) {
   if (result.error?.code !== 'AUTH_REQUIRED') return result;
-  const job = startLogin(p, requested.length === platforms(p).length ? undefined : requested[0]);
+  return attachExpiredAuthorization(result, p, requested);
+}
+
+async function attachExpiredAuthorization<T extends object>(result: T, p: Profile, expired: PlatformName[]) {
+  if (!expired.length) return result;
+  const status = await authStatus(p);
+  const oauthExpired = expired.filter(pl => status.platforms.find(s => s.platform === pl)?.authKind === 'oauth');
+  const cookieTargets = expired.filter(pl => platformSupportsCookieLogin(pl) && !oauthExpired.includes(pl));
+  const nonCookieTargets = expired.filter(pl => !cookieTargets.includes(pl));
+  if (!cookieTargets.length) {
+    return {
+      ...result,
+      note: `The LMS session expired and could not be silently refreshed. ${nonCookieTargets.map(pl => authRemediationHint(p.id, pl)).join(' ')}`,
+    };
+  }
+  const allCookie = platforms(p).filter(platformSupportsCookieLogin);
+  const job = startLogin(p, cookieTargets.length === allCookie.length ? undefined : cookieTargets[0]);
   return {
     ...result,
     authorization: job,
@@ -200,15 +233,7 @@ export function createMcp(backend = new Backend()) {
     const gate = await requireAuthorization(p, required); if (gate) return gate;
     const result = await backend.batch(p, a.calls, a.fresh);
     const expired = [...new Set(result.results.filter(item => item.error?.code === 'AUTH_REQUIRED').map(item => item.platform))] as PlatformName[];
-    if (!expired.length) return result;
-    const job = startLogin(p, expired.length === platforms(p).length ? undefined : expired[0]);
-    return {
-      ...result,
-      authorization: job,
-      note: job.background
-        ? 'One or more LMS sessions expired. Background authorization has been started without visible windows; wait with lms_auth_wait and retry, or run lms auth login interactively with LMS_AUTH_BACKGROUND unset.'
-        : 'One or more LMS sessions expired. Complete the authorization window, then retry the failed reads.',
-    };
+    return attachExpiredAuthorization(result, p, expired);
   }));
   server.registerTool('lms_overview', { description: 'Fast starting evidence for schedules or recent changes: courses, full announcements, planner/todo and calendars across configured platforms. Authorization is checked automatically and the isolated login app opens when needed. Not exhaustive: bounded notice history, no attachments. Do not use for unrelated narrow questions.', inputSchema: { profile, days: z.number().int().min(1).max(90).default(14), fresh: z.boolean().optional() }, annotations: readOnly }, safe(async a => {
     const p = await getProfile(a.profile);
@@ -216,15 +241,7 @@ export function createMcp(backend = new Backend()) {
     const gate = await requireAuthorization(p, required); if (gate) return gate;
     const result = await backend.overview(p, a.days, a.fresh);
     const expired = [...new Set(result.results.filter(item => item.error?.code === 'AUTH_REQUIRED').map(item => item.platform))] as PlatformName[];
-    if (!expired.length) return result;
-    const job = startLogin(p, expired.length === platforms(p).length ? undefined : expired[0]);
-    return {
-      ...result,
-      authorization: job,
-      note: job.background
-        ? 'One or more LMS sessions expired. Background authorization has been started without visible windows; wait with lms_auth_wait and retry, or run lms auth login interactively with LMS_AUTH_BACKGROUND unset.'
-        : 'One or more LMS sessions expired. Complete the authorization window, then retry the overview.',
-    };
+    return attachExpiredAuthorization(result, p, expired);
   }));
   server.registerTool('lms_auth_status', { description: 'Check stored authorization metadata and running login jobs; does not expose or live-validate credentials.', inputSchema: { profile }, annotations: readOnly }, safe(async a => authStatus(await getProfile(a.profile))));
   server.registerTool('lms_auth_login', { description: 'After the user asks to connect or agrees to sign in, open the selected school/account sign-in window. Returns immediately; the user completes sign-in privately. Call lms_auth_wait while waiting, then retry the original query.', inputSchema: { profile, platform: Platform.optional() }, annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true } }, safe(async a => startLogin(await getProfile(a.profile), a.platform)));

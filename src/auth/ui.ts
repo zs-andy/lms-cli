@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { platformDefinitions } from '../platforms/registry.js';
+import { platformDefinitions, platformSupportsCookieLogin } from '../platforms/registry.js';
 import enLocale from './locales/en.json' with { type: 'json' };
 import zhHansLocale from './locales/zh-Hans.json' with { type: 'json' };
 
@@ -24,7 +24,9 @@ export function authorizationHTML(defaultLocale: AuthUiLocale = 'en') {
   const nonce = randomBytes(18).toString('base64');
   const escapeScriptJson = (value: unknown) =>
     JSON.stringify(value).replaceAll('<', '\\u003c').replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029');
-  const definitions = escapeScriptJson(platformDefinitions.map(({ id, label }) => ({ id, label })));
+  const definitions = escapeScriptJson(
+    platformDefinitions.filter(def => platformSupportsCookieLogin(def.id)).map(({ id, label }) => ({ id, label })),
+  );
   const locales = escapeScriptJson(LOCALES);
   const initial = LOCALES[defaultLocale];
   return `<!doctype html><html lang="${initial.htmlLang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'"><title>lms-cli</title><style>

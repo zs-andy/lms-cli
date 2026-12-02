@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { Backend, type Connect } from '../src/backend.js';
-import { polyu, ProfileSchema } from '../src/config.js';
+import { bundledPresetProfile, ProfileSchema } from '../src/config.js';
+const polyu = bundledPresetProfile('polyu');
 const p = ProfileSchema.parse(polyu);
 const tools: Tool[] = [
   { name: 'canvas_list_courses', inputSchema: { type: 'object', properties: {} } },

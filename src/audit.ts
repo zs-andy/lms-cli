@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { appendFile, open, readFile } from 'node:fs/promises';
 import { basename, isAbsolute, join } from 'node:path';
-import { ensureHome, locked, stateHome, type Platform } from './config.js';
+import { atomicWrite, ensureHome, locked, stateHome, type Platform } from './config.js';
 import { LmsError } from './errors.js';
 import type { WriteCategory, WriteTier } from './platforms/types.js';
 
@@ -126,19 +126,49 @@ async function hashOpenFile(
   return { sha256: hash.digest('hex'), bytes: total };
 }
 
+export const AUDIT_MAX_BYTES = 2 * 1024 * 1024;
+export const AUDIT_RETAIN_ENTRIES = 1500;
+
 function auditFilePath() {
   return join(stateHome(), 'audit.jsonl');
 }
 
-export async function recordAudit(entry: Omit<AuditEntry, 'id' | 'timestamp'>): Promise<AuditEntry> {
+async function compactAuditUnlocked(filePath: string, maxBytes: number, retainEntries: number): Promise<void> {
+  let handle;
+  try {
+    handle = await open(filePath, 'r');
+  } catch {
+    return;
+  }
+  let raw: string | null = null;
+  try {
+    const info = await handle.stat();
+    if (info.size <= maxBytes) return;
+    raw = await handle.readFile('utf8');
+  } finally {
+    await handle.close().catch(() => {});
+  }
+  if (!raw) return;
+  const keep = raw.split('\n').filter(Boolean).slice(-retainEntries);
+  await atomicWrite(filePath, keep.length ? `${keep.join('\n')}\n` : '');
+}
+
+export async function recordAudit(
+  entry: Omit<AuditEntry, 'id' | 'timestamp'>,
+  options: { maxBytes?: number; retainEntries?: number } = {},
+): Promise<AuditEntry> {
   const full: AuditEntry = {
     id: randomUUID(),
     timestamp: new Date().toISOString(),
     ...entry,
   };
+  const maxBytes = options.maxBytes ?? AUDIT_MAX_BYTES;
+  const retainEntries = Math.max(1, options.retainEntries ?? AUDIT_RETAIN_ENTRIES);
   await locked(async () => {
     await ensureHome();
-    await appendFile(auditFilePath(), `${JSON.stringify(full)}\n`, { mode: 0o600, encoding: 'utf8' });
+    const path = auditFilePath();
+    await appendFile(path, `${JSON.stringify(full)}\n`, { mode: 0o600, encoding: 'utf8' });
+    await compactAuditUnlocked(path, maxBytes, retainEntries);
   });
   return full;
 }

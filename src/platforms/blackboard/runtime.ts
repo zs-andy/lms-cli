@@ -18,9 +18,10 @@ export const runtime: PlatformRuntime = {
     process.env.BLACKBOARD_URL = origin;
     process.env.BLACKBOARD_MCP_HOME = join(stateHome, `runtime-${profileId}`);
     process.env.BLACKBOARD_MCP_DOWNLOAD_DIR = join(stateHome, 'downloads', profileId);
-    // Worker-level defense in depth: only unlock Blackboard writes when the profile opted in.
+    // Worker-level defense in depth: propagate exact 3-tier writeMode alongside legacy allowWrites flag.
     // Quiz tools and raw HTTP remain excluded by the lms-cli platform registry.
     process.env.BLACKBOARD_MCP_ALLOW_WRITES = writeMode === 'readonly' ? '0' : '1';
+    process.env.BLACKBOARD_MCP_WRITE_MODE = writeMode;
     process.env.BLACKBOARD_MCP_LOG_LEVEL = 'error';
     process.env.BLACKBOARD_MCP_MAX_DOWNLOAD_BYTES = String(30 * 1024 * 1024);
   },

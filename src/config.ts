@@ -191,25 +191,30 @@ export function planAttachProfilePlatforms(
   }
   return ProfileSchema.parse({ ...existing, ...normalized });
 }
+export async function attachProfilePlatformsUnlocked(
+  id: string | undefined,
+  additions: Partial<Record<Platform, string>>,
+  options: { replace?: boolean } = {},
+) {
+  const c = await loadConfig();
+  const index = c.profiles.findIndex(p => p.id === (id ?? c.active));
+  if (index < 0) throw new LmsError('PROFILE_NOT_FOUND', 'Unknown profile. Run lms profiles list.');
+  const existing = c.profiles[index]!;
+  const updated = planAttachProfilePlatforms(existing, additions, options);
+  c.profiles[index] = updated;
+  await atomicWrite(join(stateHome(), 'profiles.json'), JSON.stringify(c, null, 2));
+  return {
+    ok: true as const,
+    profile: updated,
+    note: 'Platform URL saved. Run `lms auth login` or `lms setup` to authorize and verify the new platform.',
+  };
+}
 export async function attachProfilePlatforms(
   id: string | undefined,
   additions: Partial<Record<Platform, string>>,
   options: { replace?: boolean } = {},
 ) {
-  return locked(async () => {
-    const c = await loadConfig();
-    const index = c.profiles.findIndex(p => p.id === (id ?? c.active));
-    if (index < 0) throw new LmsError('PROFILE_NOT_FOUND', 'Unknown profile. Run lms profiles list.');
-    const existing = c.profiles[index]!;
-    const updated = planAttachProfilePlatforms(existing, additions, options);
-    c.profiles[index] = updated;
-    await atomicWrite(join(stateHome(), 'profiles.json'), JSON.stringify(c, null, 2));
-    return {
-      ok: true,
-      profile: updated,
-      note: 'Platform URL saved. Run `lms auth login` or `lms setup` to authorize and verify the new platform.',
-    };
-  });
+  return locked(() => attachProfilePlatformsUnlocked(id, additions, options));
 }
 export async function removeProfile(id: string) {
   return locked(async () => {
@@ -263,7 +268,11 @@ export const presets: ReadonlyArray<SchoolPreset> = bundledSchoolCatalog.map(ent
   ...(entry.reference ? { reference: entry.reference } : {}),
 }));
 
-export const polyu: Profile = presets.find(p => p.name === 'polyu')!.profile;
+export function bundledPresetProfile(name: string): Profile {
+  const found = presets.find(p => p.name === name);
+  if (!found) throw new LmsError('BAD_INPUT', `Unknown bundled preset: ${name}.`);
+  return found.profile;
+}
 
 export async function listPresets(): Promise<Array<SchoolPreset & { source: 'bundled' | 'custom-catalog' }>> {
   const custom = await loadCustomSchoolCatalog(stateHome());

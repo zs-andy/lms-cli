@@ -1,6 +1,6 @@
 import { addProfile, getProfile, initProfile, listPresets, loadConfig, platformUrlSchema, platforms, type Platform, type Profile } from './config.js';
-import { platformDefinitions } from './platforms/registry.js';
-import { finishLogin, startLogin } from './auth/launch.js';
+import { platformDefinitions, platformSupportsCookieLogin } from './platforms/registry.js';
+import { authRemediationHint, finishLogin, startLogin } from './auth/launch.js';
 import { withBackend } from './backend.js';
 import { connectClient, detectInstalledClients, type ClientTarget } from './clients.js';
 import { detectSchoolUrl, looksLikeSchoolUrl, suggestTimezoneForHost, type DetectedSchoolResult } from './detect.js';
@@ -350,9 +350,19 @@ export async function setup(options: SetupOptions) {
         const missing = [...new Set(before.checks.filter(c => c.error?.code === 'AUTH_REQUIRED').map(c => c.platform))];
         if (!missing.length) { steps.push({ step: 'connection', ok: false, detail: before }); }
         else {
+          const cookieMissing = missing.filter(platformSupportsCookieLogin);
+          const nonCookieMissing = missing.filter(pl => !platformSupportsCookieLogin(pl));
+          if (!cookieMissing.length) {
+            throw new LmsError(
+              'AUTH_REQUIRED',
+              `Sign-in required for ${nonCookieMissing.join(', ')}.`,
+              nonCookieMissing.map(pl => authRemediationHint(p.id, pl)).join(' '),
+            );
+          }
           if (!options.yes && !interactive()) throw new LmsError('INPUT_REQUIRED', 'School sign-in is required. Run `lms setup` in an interactive terminal, or pass `--no-login` to save config first.');
           process.stderr.write(`Opening your school sign-in window for ${p.label}. Already authorized platforms will not prompt again.\n`);
-          for (const platform of missing.length === platforms(p).length ? [undefined] : missing) {
+          const allCookie = platforms(p).filter(platformSupportsCookieLogin);
+          for (const platform of cookieMissing.length === allCookie.length ? [undefined] : cookieMissing) {
             const job = startLogin(p, platform);
             const state = await finishLogin(job.id);
             if (state !== 'finished') throw new LmsError('AUTH_REQUIRED', `Sign-in did not finish or was cancelled. Profile was saved; run \`${resume}\` to continue.`);

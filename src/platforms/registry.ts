@@ -41,7 +41,9 @@ export function createRegistry(definitions: readonly PlatformDefinition[]) {
         fail('authModes must contain unique supported modes ("cookie", "token", or "oauth")');
       }
     }
-    const supportsOAuth = definition.authModes?.includes('oauth') ?? false;
+    const effectiveModes: readonly AuthMode[] = definition.authModes ?? ['cookie'];
+    const supportsCookie = effectiveModes.includes('cookie');
+    const supportsOAuth = effectiveModes.includes('oauth');
     if (supportsOAuth && !definition.oauth) fail('authModes includes "oauth" but oauth capability is missing');
     if (definition.oauth) {
       if (!supportsOAuth) fail('oauth capability declared without "oauth" in authModes');
@@ -62,13 +64,16 @@ export function createRegistry(definitions: readonly PlatformDefinition[]) {
         } catch { fail(`oauth endpoint must be an HTTPS URL without credentials: ${endpoint}`); }
       }
     }
-    if (definition.login.cookieNames.global || definition.login.cookieNames.sticky || !definition.login.sessionCookieNames.length || definition.login.sessionCookieNames.some(name => !definition.login.cookieNames.test(name))) fail('invalid cookie policy');
-    if (definition.login.sessionCookiePattern) {
-      if (definition.login.sessionCookiePattern.global || definition.login.sessionCookiePattern.sticky || definition.login.sessionCookieNames.some(name => !definition.login.sessionCookiePattern!.test(name))) {
-        fail('invalid sessionCookiePattern');
+    if (supportsCookie && !definition.login) fail('authModes includes "cookie" but login cookie policy is missing');
+    if (definition.login) {
+      if (definition.login.cookieNames.global || definition.login.cookieNames.sticky || !definition.login.sessionCookieNames.length || definition.login.sessionCookieNames.some(name => !definition.login!.cookieNames.test(name))) fail('invalid cookie policy');
+      if (definition.login.sessionCookiePattern) {
+        if (definition.login.sessionCookiePattern.global || definition.login.sessionCookiePattern.sticky || definition.login.sessionCookieNames.some(name => !definition.login!.sessionCookiePattern!.test(name))) {
+          fail('invalid sessionCookiePattern');
+        }
       }
+      if (!definition.login.probePath.startsWith('/') || definition.login.probePath.startsWith('//')) fail('probePath must be a relative API path');
     }
-    if (!definition.login.probePath.startsWith('/') || definition.login.probePath.startsWith('//')) fail('probePath must be a relative API path');
     if (!definition.readTools.length) fail('at least one reviewed read tool is required');
     for (const name of [...definition.readTools, ...(definition.localFileTools ?? [])]) {
       if (!/^[a-z][a-z0-9_]*$/.test(name) || byTool.has(name) || byWriteTool.has(name)) fail(`invalid or duplicate tool ${name}`);
@@ -147,6 +152,11 @@ export function isWriteTool(name: string): boolean {
 
 export function platformAuthModes(id: string): readonly AuthMode[] {
   return getPlatform(id).authModes ?? ['cookie'];
+}
+
+export function platformSupportsCookieLogin(id: string): boolean {
+  const def = getPlatform(id);
+  return platformAuthModes(id).includes('cookie') && Boolean(def.login);
 }
 
 export function platformSupportsSubpath(id: string): boolean {

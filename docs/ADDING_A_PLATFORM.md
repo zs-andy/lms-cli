@@ -49,7 +49,7 @@ cp -R src/platforms/_template src/platforms/example
 | `detect` | 可选：URL 离线启发式匹配与无凭据公开探测规则（`matchUrl` / `matchRootResponse` / `probes`），自动接入 `lms detect`、`lms setup --url` 与 `lms profiles attach --url` |
 | `aliases` | CLI 资源别名到 `readTools` 的映射，例如 `courses` |
 | `courseArgument` | `--course` 对应的上游参数名及数字/字符串类型 |
-| `login` | 精确 Cookie 名称规则、会话 Cookie、`sessionCookiePattern`（可选前缀正则）、验证 API 路径；不含 IdP Cookie |
+| `login` | 可选（仅 `authModes` 包含 `cookie` 时必填；纯 OAuth/Token 平台可省略）。定义精确 Cookie 名称规则、会话 Cookie、`sessionCookiePattern`（可选前缀正则）、验证 API 路径；不含 IdP Cookie |
 | `probes` | 无需参数或带固定安全参数的身份、课程列表只读调用 |
 | `overview` | 可选的有界概览计划；必须包含可靠覆盖范围，不支持就省略 |
 | `limitations` | 接口版本、认证与功能限制；不能只写“兼容” |

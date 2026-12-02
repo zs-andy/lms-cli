@@ -5,7 +5,8 @@ import { getPlatform, platformSupportsCookieLogin } from '../platforms/registry.
 import { matchesBaseUrl, probeUrlFor } from '../url.js';
 import { cookieHeader, allowedNavigation } from './cookies.js';
 import { validateInWorker } from './validate.js';
-import { authorizationHTML, resolveUiLocale, statusFallbackMessage, type AuthStatusKey } from './ui.js';
+import { authorizationHTML, resolveUiLocale, statusFallbackMessage, type AuthStatusKey, type AuthUiLocale } from './ui.js';
+import { readSavedUiLocale, saveUiLocale } from './ui-prefs.js';
 import { attachSchoolPage } from './school-view.js';
 import { loginStore, loginPage, loginSummary, canRestoreLogin, matchesLoginForm, LoginOptions, LoginAttempt, type LoginSummary } from './preferences.js';
 
@@ -32,6 +33,7 @@ interface AuthAppState {
   loginUrl: string;
   optionsPending: Promise<void>;
   optionsSaving: boolean;
+  savedLocale?: AuthUiLocale;
   activeLogin?: ActiveLoginSession;
   readonly preferences: Record<string, Partial<Record<PlatformType, LoginSummary>>>;
   readonly loginWindows: Map<number, LoginContext>;
@@ -58,7 +60,7 @@ function setStatus(key: AuthStatusKey) {
 }
 
 function activeLocale(): string {
-  return process.env.LMS_LOCALE || (typeof app.getLocale === 'function' ? app.getLocale() : 'en');
+  return process.env.LMS_LOCALE || state.savedLocale || (typeof app.getLocale === 'function' ? app.getLocale() : 'en');
 }
 
 function stopAutomation() {
@@ -320,6 +322,7 @@ app.on('window-all-closed', () => { state.abort?.abort(); app.exit(state.busy ? 
 // exists (the process remains alive but appears to flicker or do nothing).
 async function boot() {
   await app.whenReady();
+  state.savedLocale = await readSavedUiLocale();
   const config = await loadConfig();
   for (const p of config.profiles) for (const platform of cookiePlatformsOf(p)) {
     try { (state.preferences[p.id] ??= {})[platform] = loginSummary(await loginStore.read(p, platform), await loginStore.readTotp(p, platform)); }
@@ -359,6 +362,13 @@ async function boot() {
   ipcMain.handle('lms:cancel-login', e => {
     if (e.sender !== controller.webContents || e.senderFrame !== controller.webContents.mainFrame) throw new Error('Not authorized');
     cancelLogin();
+    return push();
+  });
+  ipcMain.handle('lms:set-locale', async (e, input) => {
+    if (e.sender !== controller.webContents || e.senderFrame !== controller.webContents.mainFrame) throw new Error('Not authorized');
+    const next = resolveUiLocale(typeof input === 'string' ? input : '');
+    state.savedLocale = next;
+    try { await saveUiLocale(next); } catch {}
     return push();
   });
   ipcMain.handle('lms:stop-auto', async e => {

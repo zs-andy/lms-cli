@@ -1,52 +1,43 @@
-# 隐私说明
+# Privacy Notice
 
-适用范围：当前源码（包含实验性登录功能）。最后更新：2026-09-29。
+> **English** | [简体中文](docs/PRIVACY.zh-CN.md)
 
-## 数据如何流转
+Scope: current source release (multi-platform Canvas, Blackboard, and Moodle CLI/MCP, opt-in audited writes, and experimental sign-in helpers). Last updated: 2026-12-02.
 
-本项目在你的电脑上运行，不提供开发者托管的数据中转服务。
+## How Data Flows
 
-登录时，授权窗口直接打开你确认的学校网址及其身份服务页面。请核对网址，再自行输入账号、密码和验证码。默认只保留平台确认可用的会话信息，不保存密码或身份服务 Cookie，也不将这些信息作为 Agent 工具结果返回。开启“记住密码”后，本应用按学校/账号、平台隔离的登录分区可保留学校登录 Cookie，使学校允许的“记住此设备”状态持续有效。配置、搜索和更新不需要授权窗口。
+`lms-cli` runs entirely on your own machine. There is no developer-hosted relay, cloud sync, or telemetry backend.
 
-“记住密码”和“自动登录”是默认关闭的实验性功能。在支持的标准、分步或脚本式登录表单上，只有真实的用户提交才会捕获账号密码，且须平台身份验证成功后才能在本机加密保存。再次登录时，严格匹配同一学校/账号、平台、HTTPS 页面、已记录的 HTTPS 提交地址和字段，不保存 URL 中的查询参数。自动提交有 2 秒取消窗口，修改输入或关闭自动登录会停止后续自动操作。密码和可选 TOTP 密钥仅在本机使用，不进入控制面板状态、CLI/MCP 工具结果或模型提示。CAPTCHA、推送确认及设备合规检查仍需用户完成。
+- **Interactive sign-in**: When browser authentication is required, the isolated sign-in window opens the HTTPS school URL you confirmed and your institution's identity provider directly. Verify the URL before entering credentials or MFA. By default, only reviewed platform session cookies verified by a read-only identity probe are kept locally; passwords and IdP cookies are never returned to CLI/MCP tool outputs or AI prompts. Enabling **Remember Password** allows this app's per-profile, per-platform isolated Chromium partition to retain the school's login cookies so institutional "remember this device" choices work as expected.
+- **Experimental login helpers (opt-in, off by default)**: **Remember Password** and **Auto Sign-In** capture credentials only on real user submissions over HTTPS and encrypt them locally only after successful platform identity verification. Autofill strictly matches the same profile, platform, HTTPS page, recorded HTTPS form action, and field identities (no URL query state is saved). Auto-submit includes a 2-second cancellation window; manual edits or disabling auto-login stop further automation. Passwords and optional TOTP seeds stay strictly local and never enter UI state payloads, CLI/MCP outputs, or model prompts. CAPTCHA, push approvals, and device-compliance checks remain user-driven.
+- **Token & OAuth 2.0 PKCE modes**: Where institution policy allows, personal API tokens (`lms auth token --stdin`) and RFC 7636 OAuth 2.0 PKCE credentials (`lms auth oauth`, bound strictly to a `127.0.0.1` loopback callback) are verified in a read-only worker and stored encrypted locally, never in chat prompts.
+- **Queries & AI clients**: Local platform workers request data directly from your school's HTTPS endpoints. When invoked from an AI client (Codex, Claude Code, Cursor, Claude Desktop, or another harness), tool outputs—such as course lists, announcements, feedback, or extracted file text—are passed to your chosen client/model provider. Running structured CLI commands directly invokes no model provider. Review your chosen AI provider's privacy and retention policies separately.
+- **Opt-in remote writes**: Every profile defaults to strictly `readonly`. Remote file uploads, drafts, assignment submissions, and discussion replies are sent to your LMS only after explicit local CLI opt-in (`lms profiles writes <id> --mode draft|standard --yes`) and explicit confirmation (`--confirm` / `confirm: true`) for submissions or replies.
+- **Downloads & CDNs**: Reading or saving attachments may fetch from file URLs or CDN hosts provided by your school (cross-origin redirects strip LMS credentials automatically). Your institution, IdP, model provider, and software download hosts maintain their own standard access logs.
 
-查询时，本地连接器向学校平台请求所需数据。通过 Agent 使用时，课程、通知、成绩反馈及文件正文等工具结果会交给你选用的客户端或模型服务处理。直接使用结构化 CLI 查询不会调用模型服务。请同时查看所选服务的数据和保留政策。
+## School Discovery, Installation & Updates
 
-读取附件可能需要连接学校提供的文件地址或内容分发服务。学校、身份服务、模型服务和软件安装来源各自可能记录正常的访问日志。
+- **School search & URL detection**: Online search sends only your query term to the public Canvas school directory, and `lms detect` probes public URLs with zero credentials and no profile access. Never enter passwords or personal data into search queries; pass `--offline` for completely offline local catalog lookups.
+- **Update checks**: Interactive CLI runs and the first MCP profile read check the official GitHub Releases page (`github.com`), falling back to the public GitHub Releases API only if needed, using a generic User-Agent with zero school, account, course, or credential data. Set `LMS_UPDATE_CHECK=0` to disable automatic checks; `lms update --check` remains available on demand.
+- **Installers & client setup**: Installers and confirmed `lms update` upgrades download verified archives and `SHA256SUMS.txt` from GitHub Releases. `lms connect` writes or safely merges local client configurations containing only launcher and state directory paths—never credentials. Neither installation nor updates schedule background jobs or calendar subscriptions.
 
-## 学校发现、安装和更新
+## What Is Stored Locally
 
-在线学校搜索向 Canvas 官方公开目录发送你输入的学校名称或域名，不携带学校凭据、不读取个人配置，也不访问搜索结果中的学校私有接口。目录提供方可见查询词及正常网络连接信息。不要输入账号、密码或其他个人资料；使用 `--offline` 可以仅搜索本地预设。Blackboard 当前不发送在线目录请求。
+- **Plaintext configuration**: Profile IDs, labels, platform URLs, timezones, and write policy mode (`profiles.json`), plus your chosen sign-in window UI language (`ui-prefs.json`). Do not put secrets or unnecessary personal details into profile IDs or labels.
+- **Sanitized local write audit log (`audit.jsonl`)**: Records timestamps, target IDs, uploaded file SHA-256 hashes, and dry-run/result status only—never credentials, submission bodies, or reply text—and automatically compacts when it grows past its size bound.
+- **Encrypted credentials**: Sessions (cookies, API tokens, or OAuth tokens), plus opt-in remembered passwords, login options, and TOTP seeds (never generated one-time codes), encrypted with AES-256-GCM. This app never reads passwords or cookies from your other browsers.
+- **Encrypted local todos**: Source-backed tasks, quotes, and due-date change history that you choose to save.
+- **Plaintext user exports**: Downloaded course files and exported `.ics` calendar files.
 
-交互式 CLI 使用时和 MCP 会话首次读取配置时，会向固定的 GitHub 公开 Release 页面（github.com）检查版本，页面不可用时退回公开 Release API。请求使用通用 User-Agent，不包含学校、账号、课程或凭据；GitHub 可见正常连接信息。设置 `LMS_UPDATE_CHECK=0` 关闭自动检查，`lms update --check` 仍可主动检查。检查本身不会下载或执行更新。
+Encryption master keys live exclusively in your OS credential manager (macOS Keychain, Windows Credential Manager, or Linux Secret Service) with no plaintext key-file fallback. Encrypted slots are bound via AAD to profile, platform, and configured origin(s) so profiles cannot be swapped. This is not multi-user OS isolation—do not share your OS account. Run `lms doctor` to view your state directory (`LMS_HOME` overrides it; never point `LMS_HOME` at a public or shared folder).
 
-安装器及经确认的更新从项目 GitHub Release 下载程序和校验和（未指定版本时，安装器会先读取 GitHub 最新版本页面确定版本），必要时经过 GitHub 的文件分发服务。开发者源码安装还会从 npm、Node.js 和 Electron 的分发来源获取依赖。
+## Cleanup & Signing Out
 
-`lms connect codex` 在本机生成插件副本和稳定的启动配置，其中包含程序与状态目录路径，不包含凭据。接入操作通过已安装的 Codex CLI 注册本地插件；替换已有同名插件需要单独确认。安装和更新不会自动设置定时任务或日历订阅。
+- Disabling **Remember Password** deletes the stored password and TOTP seed for that platform, turns off auto-login, and clears the app's isolated browser partition without disrupting your active API session.
+- `lms --profile <id> auth logout --platform <platform> --yes` deletes local credentials, saved passwords, TOTP seeds, and options for that platform (and clears its browser partition on next launch), without revoking your server-side school session; use your school's sign-out page for full remote logout.
+- `lms profiles remove <id> --yes` deletes the saved profile along with its encrypted credentials and local todos.
+- Signing out does not delete downloaded course files, exported `.ics` calendars, or chat histories in your AI client. Upgrades and rollbacks preserve all school data.
 
-## 本地保存什么
+## Telemetry & Issue Reporting
 
-- 学校/账号配置 ID、显示名称、平台地址与时区，以明文配置保存。不要在显示名称、网址或 ID 中填写密码、令牌或不必要的个人信息。
-- 加密的会话凭据。
-- 仅在明确选择后保存的加密账号密码、登录选项及本应用自己的学校登录分区；不会读取其他浏览器的密码或会话。
-- 仅在用户通过私密 stdin 明确导入后保存的加密 TOTP 密钥；不会保存生成的一次性验证码。
-- 你要求保存的待办、来源摘录和变更历史，使用加密存储。
-- 查询中下载的课程文件，以及你导出的日历文件；这些文件不加密。
-
-加密密钥由 macOS Keychain、Windows Credential Manager 或 Linux Secret Service 保存。密钥服务不可用时，项目不会降级为明文保存凭据。
-
-同一安装中的多个学校/账号共享系统保管的加密主密钥，但加密文件按 profile、平台与地址绑定，不能互换。查询缓存、本地待办与下载目录也按 profile 区分。这不是不同操作系统用户之间的安全隔离；不要共享你的系统账号。
-
-默认数据位置为当前系统的应用数据目录下的 `lms-cli`。`lms doctor` 可以显示实际路径。`LMS_HOME` 可改变此路径；不要将它设置为公开仓库或共享目录。
-
-## 清理与退出
-
-取消“记住密码”会删除所选平台保存的密码和 TOTP 密钥，关闭自动登录，并清理本应用保存的学校登录分区，不影响当前已授权的课程查询。`lms --profile <id> auth logout --platform canvas --yes` 或对应的 Blackboard 命令会删除该配置、该平台的本地会话、已保存密码、TOTP 密钥及登录选项；下次打开授权窗口时也会清理同 profile/platform 的旧登录分区，但不会撤销学校服务器上的会话。省略 `--profile` 则使用当前默认配置。需要完全退出时，也应使用学校提供的退出或会话管理功能。
-
-退出登录不会删除本地待办、下载文件、导出的日历或 Agent 客户端中的历史记录。可在确认不再需要后自行清理这些数据及其备份。程序升级和回退不删除学校数据；删除整个数据目录前应关闭 CLI、MCP 和授权窗口，并保留仍需要的导出文件。
-
-## 遥测与问题反馈
-
-本项目自身没有分析统计或广告跟踪代码。软件与依赖分发服务、学校目录、操作系统、学校平台和所选 Agent 服务可能有各自的数据处理行为。
-
-请使用合成示例反馈问题，不要向公开 Issue、截图或日志上传账号凭据、成绩、学生身份信息或私人课程资料。安全问题见 [SECURITY.md](SECURITY.md)。
+`lms-cli` contains zero analytics, telemetry, or advertising code. When filing public issues, use synthetic examples only—never attach real credentials, student IDs, grades, or private course materials. For security vulnerabilities, see [SECURITY.md](SECURITY.md).

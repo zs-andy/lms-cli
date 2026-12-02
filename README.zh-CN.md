@@ -144,7 +144,7 @@ lms update --rollback   # 确认后回退到上一版本
 
 学校平台访问仅限当前账号的权限，不提交作业、开始考试、发送消息或修改平台内容。登录有效性、API 权限与平台版本会影响可用功能；Blackboard 连接器依赖 Learn Ultra 内部接口。搜索结果是网址线索，实际连接状态以检查结果为准。
 
-会话和本地待办加密保存在本机，密钥由系统凭据库管理。Agent 查询所需的内容会交给所选客户端处理；下载文件和导出的日历为普通文件。详见[隐私说明](PRIVACY.md)与[安全说明](SECURITY.md)。
+会话和本地待办加密保存在本机，密钥由系统凭据库管理。Agent 查询所需的内容会交给所选客户端处理；下载文件和导出的日历为普通文件。详见[隐私说明](docs/PRIVACY.zh-CN.md)与[安全说明](SECURITY.md)。
 
 ## 文档与社区
 
@@ -159,7 +159,7 @@ lms update --rollback   # 确认后回退到上一版本
 - [社区讨论 (Discussions)](https://github.com/zs-andy/lms-cli/discussions) · [路线图](docs/ROADMAP.md) · [更新日志](CHANGELOG.md) · [行为准则](CODE_OF_CONDUCT.md)。
 - [开发指南](docs/DEVELOPMENT.md)：源码构建、测试、MCP 与学校目录扩展。
 - [架构说明](docs/ARCHITECTURE.md)与[平台接入指南](docs/ADDING_A_PLATFORM.md)。
-- [贡献指南](CONTRIBUTING.md)、[验收清单](docs/ACCEPTANCE.md)、[验证记录](docs/VALIDATION.md)和[发布流程](docs/RELEASING.md)。
+- [贡献指南](docs/CONTRIBUTING.zh-CN.md)、[验收清单](docs/ACCEPTANCE.md)、[验证记录](docs/VALIDATION.md)和[发布流程](docs/RELEASING.md)。
 
 ## 开源与许可
 

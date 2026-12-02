@@ -1,6 +1,6 @@
 {
   "name": "lms-cli",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Multi-school Canvas / Blackboard / Moodle CLI and Agent tools for school discovery, courses, announcements, assignments, feedback, downloads, and opt-in audited uploads/submissions.",
   "author": {
     "name": "zs-andy and contributors",
@@ -13,8 +13,8 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "lms-cli",
-    "shortDescription": "多学校 Canvas / Blackboard / Moodle CLI 与 Agent 工具",
-    "longDescription": "社区维护的多学校 CLI 与 Agent 工具。搜索学校或直接粘贴任意课程网址即可自动识别并接入 Canvas / Blackboard / Moodle，查询课程、通知、作业、成绩反馈与原文件下载，按需保存待办、导出日历，并支持默认只读、按账号显式开启的带审计上传/草稿/提交/回复。非学校官方产品，具体功能取决于学校政策、接口权限和平台版本。",
+    "shortDescription": "Multi-school Canvas, Blackboard & Moodle CLI and Agent tools",
+    "longDescription": "Community-maintained multi-school CLI and MCP tools. Search schools or paste any course URL to connect Canvas, Blackboard, and Moodle, query courses, announcements, assignments, grades, feedback, and original file downloads, manage source-backed local todos and ICS export, and optionally enable per-profile audited uploads, drafts, submissions, and replies. Unofficial community project; availability depends on school policy, permissions, and platform versions.",
     "developerName": "zs-andy and contributors",
     "websiteURL": "https://github.com/zs-andy/lms-cli",
     "privacyPolicyURL": "https://github.com/zs-andy/lms-cli/blob/main/PRIVACY.md",
@@ -24,7 +24,11 @@
     "composerIcon": "./assets/lms-icon.png",
     "logo": "./assets/lms-icon.png",
     "logoDark": "./assets/lms-icon.png",
-    "defaultPrompt": ["整理本周安排，考虑老师通知里的作业和调课。", "已接入平台最近有哪些重要通知？", "帮我查找指定课程的评分反馈和相关资料。"]
+    "defaultPrompt": [
+      "Summarize my schedule for this week, including assignment deadlines and schedule changes mentioned in announcements.",
+      "What are the latest important announcements across my connected LMS platforms?",
+      "Find grading feedback and course materials for a specific course."
+    ]
   },
   "mcpServers": "./.mcp.json"
 }

@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { authorizationHTML, resolveUiLocale, type AuthUiLocale } from '../src/auth/ui.js';
+import { readSavedUiLocale, saveUiLocale } from '../src/auth/ui-prefs.js';
 import enLocale from '../src/auth/locales/en.json' with { type: 'json' };
 import zhHansLocale from '../src/auth/locales/zh-Hans.json' with { type: 'json' };
 import { runInNewContext } from 'node:vm';
@@ -125,6 +128,7 @@ async function page(initial: State, failLogin = false, defaultLocale: AuthUiLoca
   let update!: (state: State) => void;
   const optionCalls: unknown[] = [];
   const actions: string[] = [];
+  const localeCalls: string[] = [];
   const documentElement = { lang: defaultLocale };
   const html = authorizationHTML(defaultLocale);
   runInNewContext(tagBody(html, 'script'), {
@@ -175,11 +179,16 @@ async function page(initial: State, failLogin = false, defaultLocale: AuthUiLoca
           };
           return initial;
         },
+        setLocale: async (next: string) => {
+          localeCalls.push(next);
+          initial = { ...initial, locale: next };
+          return initial;
+        },
       },
     },
   });
   await Promise.resolve();
-  return { elements, calls, optionCalls, update, actions, documentElement };
+  return { elements, calls, optionCalls, localeCalls, update, actions, documentElement };
 }
 
 const a: Profile = { id: 'alpha', label: 'Alpha', timezone: 'Europe/London', canvas: 'https://alpha.instructure.com' };
@@ -187,7 +196,7 @@ const b: Profile = { id: 'beta', label: '<img src=x onerror=alert(1)>', timezone
 
 test('GUI auto-detects OS locale and supports live bilingual switching between English and Simplified Chinese', async () => {
   const dual = { ...a, blackboard: 'https://learn.alpha.edu' };
-  const { elements: el, update, documentElement } = await page({
+  const { elements: el, update, documentElement, localeCalls } = await page({
     profiles: [dual],
     active: dual.id,
     locale: 'en-US',
@@ -217,16 +226,37 @@ test('GUI auto-detects OS locale and supports live bilingual switching between E
   assert.equal(documentElement.lang, 'zh-Hans');
   assert.equal(el.status!.textContent, zhHansLocale.status.success);
 
-  // Clicking toggle again switches smoothly back to English
+  // Clicking toggle again switches smoothly back to English and persists both toggles via IPC
   el['lang-toggle']!.onclick!();
   assert.equal(documentElement.lang, 'en');
   assert.equal(el.status!.textContent, enLocale.status.success);
+  assert.deepEqual(localeCalls, ['zh-Hans', 'en']);
 
   // Auto-detects zh-CN locale on initial boot
   const zhBoot = await page({ profiles: [dual], active: dual.id, locale: 'zh-CN', messageKey: 'ready' });
   assert.equal(zhBoot.documentElement.lang, 'zh-Hans');
   assert.equal(zhBoot.elements.login!.textContent, zhHansLocale.startLogin);
   assert.equal(zhBoot.elements.status!.textContent, zhHansLocale.status.ready);
+});
+
+test('saveUiLocale and readSavedUiLocale persist user locale preference cleanly and tolerate corrupt files', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'lms-ui-prefs-'));
+  const prevHome = process.env.LMS_HOME;
+  process.env.LMS_HOME = dir;
+  t.after(async () => {
+    if (prevHome === undefined) delete process.env.LMS_HOME;
+    else process.env.LMS_HOME = prevHome;
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  assert.equal(await readSavedUiLocale(), undefined);
+  await saveUiLocale('en');
+  assert.equal(await readSavedUiLocale(), 'en');
+  await saveUiLocale('zh-Hans');
+  assert.equal(await readSavedUiLocale(), 'zh-Hans');
+
+  await writeFile(join(dir, 'ui-prefs.json'), '{corrupt', 'utf8');
+  assert.equal(await readSavedUiLocale(), undefined);
 });
 
 test('school switching filters platforms and sends the selected profile, not PolyU', async () => {

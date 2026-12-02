@@ -1,6 +1,6 @@
 {
   "name": "lms-cli",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Multi-school Canvas / Blackboard / Moodle CLI and Agent tools for school discovery, courses, announcements, assignments, feedback, downloads, and opt-in audited uploads/submissions.",
   "author": {
     "name": "zs-andy and contributors",

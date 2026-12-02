@@ -109,7 +109,7 @@ function render(s){
   document.body.toggleAttribute('data-busy',!!s.busy);
   status.textContent=resolveStatus(s,!!p);status.title=status.textContent;
 }
-if(langToggle){langToggle.onclick=()=>{lang=lang==='en'?'zh-Hans':'en';langPinned=true;render(latest);};}
+if(langToggle){langToggle.onclick=()=>{lang=lang==='en'?'zh-Hans':'en';langPinned=true;render(latest);if(typeof window.lms.setLocale==='function')void window.lms.setLocale(lang).catch(()=>{});};}
 school.onchange=()=>{platform.value='';render({...latest,message:'',messageKey:undefined});};
 platform.onchange=()=>render({...latest,message:'',messageKey:undefined});
 async function saveOptions(){

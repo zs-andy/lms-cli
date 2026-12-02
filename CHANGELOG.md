@@ -5,6 +5,16 @@ Detailed Chinese release notes for published versions live under `docs/releases/
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-02
+
+See [docs/releases/v1.0.1.md](docs/releases/v1.0.1.md).
+
+### Fixed
+- Persisted the sign-in GUI's `EN / 中文` language toggle across launches in `$LMS_HOME/ui-prefs.json` (respecting `LMS_LOCALE` override and OS locale auto-detection).
+- Internationalized Codex plugin metadata (`plugins/lms-cli/.codex-plugin/plugin.json` and `plugins/lms-cli/skills/lms-query/agents/openai.yaml`) to English with full Canvas / Blackboard / Moodle coverage.
+- Translated root `PRIVACY.md` and `CONTRIBUTING.md` to English while keeping synchronized Chinese editions under `docs/PRIVACY.zh-CN.md` and `docs/CONTRIBUTING.zh-CN.md`.
+- Cleaned up stale `README.md` platform bullet and `0.4.7` manifest command examples.
+
 ## [1.0.0] - 2026-12-02
 
 See [docs/releases/v1.0.0.md](docs/releases/v1.0.0.md).

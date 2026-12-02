@@ -5,5 +5,6 @@ contextBridge.exposeInMainWorld('lms', {
   cancelLogin: () => ipcRenderer.invoke('lms:cancel-login'),
   stopAutoLogin: () => ipcRenderer.invoke('lms:stop-auto'),
   setLoginOptions: (profile: string, platform: string, options: { rememberPassword: boolean; autoLogin: boolean }) => ipcRenderer.invoke('lms:login-options', profile, platform, options),
+  setLocale: (locale: string) => ipcRenderer.invoke('lms:set-locale', locale),
   onState: (callback: (state: unknown) => void) => { ipcRenderer.on('lms:update', (_e, state) => callback(state)); },
 });

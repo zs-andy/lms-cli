@@ -4,7 +4,7 @@
  * from a release version and SHA256SUMS.txt.
  *
  * Usage:
- *   node scripts/generate-package-manifests.mjs --version 0.4.7 --checksums SHA256SUMS.txt --out dist-manifests
+ *   node scripts/generate-package-manifests.mjs --version 1.0.0 --checksums SHA256SUMS.txt --out dist-manifests
  */
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';

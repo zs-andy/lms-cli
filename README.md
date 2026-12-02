@@ -117,7 +117,7 @@ Or register the MCP server directly (do not enable both at once):
 claude mcp add --scope user lms -- lms mcp
 ```
 
-Read-only `lms` tools carry MCP read-only annotations; local configuration/login/download tools (`lms_profile_add`, `lms_profile_use`, `lms_auth_login`, `lms_items_upsert`, `lms_download_file`) should remain confirmation-gated.
+Read-only `lms` tools carry MCP read-only annotations; local configuration, login, download, and opt-in write tools (`lms_profile_add`, `lms_profile_attach`, `lms_profile_use`, `lms_auth_login`, `lms_items_upsert`, `lms_download_file`, `lms_write`) should remain confirmation-gated.
 
 ### Updates
 
@@ -155,7 +155,7 @@ Contributions are very welcome! Great places to jump in:
 
 - **Report your university's compatibility** in [Discussions](https://github.com/zs-andy/lms-cli/discussions) or [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md), or add verified school presets.
 - **Pick up starter issues** labeled [`good first issue`](https://github.com/zs-andy/lms-cli/labels/good%20first%20issue) or [`help wanted`](https://github.com/zs-andy/lms-cli/labels/help%20wanted).
-- **Add a new LMS platform** (e.g., Moodle, Brightspace, Sakai) using the template in `src/platforms/_template/` and [docs/ADDING_A_PLATFORM.md](docs/ADDING_A_PLATFORM.md).
+- **Add a new LMS platform** (e.g., Brightspace/D2L, Google Classroom, Sakai) using the template in `src/platforms/_template/` and [docs/ADDING_A_PLATFORM.md](docs/ADDING_A_PLATFORM.md).
 - **Improve cross-platform installers & tests** across macOS, Linux, and Windows.
 
 Run the offline check & test suite locally (no university account required):

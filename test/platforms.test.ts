@@ -149,6 +149,7 @@ test('core routing files stay platform-agnostic with zero hardcoded platform ID 
     '../src/auth/launch.ts',
     '../src/auth/oauth.ts',
     '../src/auth/ui.ts',
+    '../src/auth/ui-prefs.ts',
   ];
   for (const rel of coreFiles) {
     const source = await readFile(new URL(rel, import.meta.url), 'utf8');

@@ -6,7 +6,7 @@
 
 ```sh
 npm run pack:manifests -- \
-  --version 0.4.7 \
+  --version 1.0.0 \
   --checksums /path/to/SHA256SUMS.txt \
   --out ./release-manifests
 ```

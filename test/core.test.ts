@@ -118,6 +118,7 @@ test('concurrent local upserts do not drop another task', async () => {
 });
 test('ICS preserves instants, stable UIDs and excludes ambiguous tasks', async () => {
   const items = await listItems(p, vault); const exported = exportCalendar(p, items);
+  assert(exported.ics.includes('PRODID:-//lms-cli//Multi-School LMS CLI//EN'));
   assert(exported.ics.includes('DTSTART:20261003T100000Z')); assert.equal(exported.excluded.length, 2);
   const uid = exported.ics.match(/UID:([^\r\n]+)/)![1];
   const changed = structuredClone(items); changed[0]!.due = '2026-10-04T18:00:00+08:00';

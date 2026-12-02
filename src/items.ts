@@ -64,7 +64,7 @@ export async function removeItem(p: Profile, id: string, store: Vault = vault): 
   return { removed: id, remaining };
 }
 export function exportCalendar(p: Profile, items: Item[]) {
-  const calendar = ical({ name: `${p.label} · LMS`, prodId: '//lms-cli//Canvas Blackboard CLI//EN' });
+  const calendar = ical({ name: `${p.label} · LMS`, prodId: '//lms-cli//Multi-School LMS CLI//EN' });
   const excluded: string[] = [];
   for (const item of items) {
     const time = item.start ?? item.due;

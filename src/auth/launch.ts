@@ -79,7 +79,7 @@ export function authCommand(
     '/usr/local/bin/lms-cli',
     '/usr/bin/lms-cli',
   ] : [];
-  // Prefer the matching bundled runtime over an older installed PolyU-only app.
+  // Prefer the matching bundled runtime over an older pre-installed app.
   if (!configured) {
     try {
       const electron = resolveElectron();
@@ -95,7 +95,7 @@ export function authCommand(
   }
   if (candidate) return { command: candidate, args, background };
 
-  throw new LmsError('AUTH_APP_MISSING', 'The lms-cli authorization app is not installed.', 'Reinstall lms-cli with optional dependencies or install the current lms-cli app. An old PolyU-only authorization app is not a supported fallback.');
+  throw new LmsError('AUTH_APP_MISSING', 'The lms-cli authorization app is not installed.', 'Reinstall lms-cli with optional dependencies or install the current standalone lms-cli runtime.');
 }
 
 export function startLogin(p: Profile, platform?: Platform, spawnImpl: typeof spawn = spawn) {

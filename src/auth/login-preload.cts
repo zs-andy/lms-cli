@@ -26,13 +26,20 @@ if (process.isMainFrame) {
     const button = form.querySelector<HTMLElement>('span#submitButton[role=button]');
     return button?.getClientRects().length && button.getAttribute('aria-disabled') !== 'true' ? button : null;
   }
+  // Multilingual login/next/continue/submit labels (Unicode escapes keep source ASCII-only and sandbox-safe).
+  const LATIN_SUBMIT_LABEL = /\b(?:sign[ -]?in|log[ -]?in|continue|next|submit|anmelden|einloggen|weiter|fortfahren|absenden|se connecter|connexion|suivant|continuer|soumettre|iniciar sesi[\u00f3o]n|acceder|entrar|siguiente|continuar|enviar|fazer login|pr[\u00f3o]ximo|avan[\u00e7c]ar|accedi|avanti|continua|invia|inloggen|aanmelden|volgende|doorgaan|verzenden)\b/i;
+  // Simplified/Traditional Chinese, Japanese, and Korean login/next/continue/submit labels.
+  const CJK_SUBMIT_LABEL = /\u767b\s?[\u5f55\u9646\u5165\u9304]|\u4e0b\u4e00\u6b65|\u7ee7\s?\u7eed|\u7e7c\s?\u7e8c|\u63d0\s?\u4ea4|\u30ed\u30b0\u30a4\u30f3|\u30b5\u30a4\u30f3\u30a4\u30f3|\u6b21\u3078|\u7d9a\u884c|\u9001\u4fe1|\ub85c\uadf8\uc778|\ub2e4\uc74c|\uacc4\uc18d|\uc81c\ucd9c/;
   function genericSubmit(form: HTMLFormElement) {
     const controls = Array.from(form.querySelectorAll<HTMLElement>(
       'button[type=submit],input[type=submit],button:not([type]),input[type=image],[role=button]',
     )).filter(el => el.getClientRects().length && !el.hasAttribute('disabled') && el.getAttribute('aria-disabled') !== 'true');
     if (controls.length !== 1) return null;
-    const text = `${controls[0]!.textContent ?? ''} ${controls[0]!.getAttribute('aria-label') ?? ''}`;
-    return /sign[ -]?in|log[ -]?in|continue|next|submit/i.test(text) ? controls[0]! : null;
+    const control = controls[0]!;
+    const text = control instanceof HTMLInputElement
+      ? `${control.value} ${control.alt} ${control.getAttribute('aria-label') ?? ''}`
+      : `${control.textContent ?? ''} ${control.getAttribute('aria-label') ?? ''}`;
+    return (LATIN_SUBMIT_LABEL.test(text) || CJK_SUBMIT_LABEL.test(text)) ? control : null;
   }
   function inspect(form: HTMLFormElement) {
     if (location.protocol !== 'https:' || form.method.toLowerCase() !== 'post') return null;

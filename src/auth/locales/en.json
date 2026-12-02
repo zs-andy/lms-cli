@@ -62,5 +62,15 @@
     "progressFilledAuto": "Credentials filled; signing in in 2 seconds (you can cancel).",
     "progressFilledManual": "Credentials filled. Click your school's Sign in button.",
     "restoreFailed": "Could not open saved sign-in. Click Start sign-in to retry."
+  },
+  "oauthCallback": {
+    "title": "lms-cli Authorization",
+    "methodNotAllowed": "Method not allowed.",
+    "notFound": "Not found.",
+    "invalidState": "Invalid authorization state. You may close this tab.",
+    "deniedOrCancelled": "Authorization was denied or cancelled. You may close this tab.",
+    "missingCode": "Missing authorization code. You may close this tab.",
+    "successHeading": "lms-cli authorization received",
+    "successBody": "You may close this tab and return to your terminal."
   }
 }

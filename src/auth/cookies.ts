@@ -6,9 +6,10 @@ export interface LoginCookie { name: string; value: string; domain?: string; pat
 
 /** Only explicitly reviewed LMS cookies, valid for the exact configured host/base-path/API path, enter the encrypted API session record. */
 export function cookieHeader(platform: Platform, origin: string, cookies: LoginCookie[]): string | null {
+  const policy = getPlatform(platform).login;
+  if (!policy) return null;
   const parsed = new URL(origin);
   const host = parsed.hostname;
-  const policy = getPlatform(platform).login;
   const basePath = basePathOf(origin);
   const api = `${basePath}${policy.probePath}`;
   const selected = cookies.filter(c => {

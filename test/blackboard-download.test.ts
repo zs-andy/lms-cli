@@ -11,7 +11,8 @@ import { ConfigSchema } from '../vendor/blackboard/src/config.js';
 import { BlackboardClient, HttpClient } from '../vendor/blackboard/src/client/index.js';
 import { saveBlackboardFile } from '../vendor/blackboard/src/download.js';
 import { Backend } from '../src/backend.js';
-import { addProfile, polyu } from '../src/config.js';
+import { addProfile, bundledPresetProfile } from '../src/config.js';
+const polyu = bundledPresetProfile('polyu');
 import { createMcp } from '../src/mcp.js';
 
 const origin = 'https://learn.school.example.edu';

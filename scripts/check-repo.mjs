@@ -59,6 +59,35 @@ for (const rel of ['.agents/plugins/marketplace.json', '.claude-plugin/marketpla
   }
 }
 
+// 2a. Plugin SKILL.md structural & safety parity (Codex vs Claude Code)
+{
+  const codexSkill = readFileSync(join(root, 'plugins/lms-cli/skills/lms-query/SKILL.md'), 'utf8');
+  const claudeSkill = readFileSync(join(root, 'plugins/lms-cli-claude/skills/lms-query/SKILL.md'), 'utf8');
+  const headings = text => text.split(/\r?\n/).filter(l => l.startsWith('## ')).map(l => l.trim());
+  const codexH = headings(codexSkill);
+  const claudeH = headings(claudeSkill);
+  if (JSON.stringify(codexH) !== JSON.stringify(claudeH)) {
+    fail(`Plugin SKILL.md headings diverged between Codex (${codexH.join(' | ')}) and Claude Code (${claudeH.join(' | ')})`);
+  }
+  const requiredTokens = [
+    'lms_school_detect',
+    'lms_profile_attach',
+    'lms_download_file',
+    'lms_write',
+    'lms_audit_list',
+    'lms_overview',
+    'lms_batch',
+    'lms_auth_wait',
+    'dry_run',
+    'confirm',
+  ];
+  for (const [label, content] of [['Codex SKILL.md', codexSkill], ['Claude Code SKILL.md', claudeSkill]]) {
+    for (const token of requiredTokens) {
+      if (!content.includes(token)) fail(`${label} is missing required tool/safety token "${token}"`);
+    }
+  }
+}
+
 // 2b. Bundled school catalog schema check (src/data/schools.json)
 const registryTs = readFileSync(join(root, 'src/platforms/registry.ts'), 'utf8');
 const regMatch = registryTs.match(/export\s+const\s+platformDefinitions\s*=\s*\[([^\]]+)\]/);

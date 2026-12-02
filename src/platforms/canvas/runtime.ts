@@ -1,4 +1,4 @@
-import { OAuthTokenPayloadSchema, refreshOAuthToken } from '../../auth/oauth.js';
+import { assertTrustedOAuthTokenEndpoint, OAuthTokenPayloadSchema, refreshOAuthToken } from '../../auth/oauth.js';
 import type { PlatformRuntime } from '../types.js';
 
 export const runtime: PlatformRuntime = {
@@ -25,9 +25,7 @@ export const runtime: PlatformRuntime = {
       process.env.CANVAS_COOKIE = credential.value;
     } else if (credential?.kind === 'oauth') {
       let payload = OAuthTokenPayloadSchema.parse(JSON.parse(credential.value));
-      if (new URL(payload.tokenEndpoint).origin !== new URL(context.origin).origin) {
-        throw new Error('OAuth token endpoint origin mismatch');
-      }
+      assertTrustedOAuthTokenEndpoint('canvas', context.origin, payload.tokenEndpoint);
       if (payload.expiresAt && Date.parse(payload.expiresAt) - Date.now() < 60_000 && payload.refreshToken) {
         payload = await refreshOAuthToken(payload);
         await persist({

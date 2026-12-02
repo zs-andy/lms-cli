@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { effectiveWriteMode, type Platform, type Profile } from '../config.js';
 import { LmsError } from '../errors.js';
 import { getPlatform, platformAuthModes } from '../platforms/registry.js';
+import { vault, type Secret, type Vault } from '../vault.js';
 import { validateInWorker } from './validate.js';
 
 const MAX_TOKEN_RESPONSE_BYTES = 64 * 1024;
@@ -481,5 +482,79 @@ export async function runOAuthPkceLogin(options: {
     };
   } finally {
     await callback.close().catch(() => {});
+  }
+}
+
+/**
+ * Verify that a stored OAuth tokenEndpoint matches the exact HTTPS endpoint declared
+ * by the platform's OAuth capability for this school origin. Supports both same-origin
+ * IdPs (Canvas) and dedicated cloud OAuth servers declared by future platforms.
+ */
+export function assertTrustedOAuthTokenEndpoint(platform: Platform, origin: string, tokenEndpoint: string): void {
+  const oauth = getPlatform(platform).oauth;
+  if (!oauth) throw new LmsError('UNSUPPORTED_PLATFORM', `OAuth 2.0 is not configured for ${platform}.`);
+  const expected = new URL(oauth.resolveEndpoints(origin).tokenEndpoint);
+  const actual = new URL(tokenEndpoint);
+  if (actual.protocol !== 'https:' || actual.username || actual.password) {
+    throw new LmsError('AUTH_FAILED', 'OAuth token endpoint must be an HTTPS URL without credentials.');
+  }
+  if (actual.origin !== expected.origin) {
+    throw new LmsError('AUTH_FAILED', 'OAuth token endpoint origin mismatch.');
+  }
+  if (actual.pathname !== expected.pathname) {
+    throw new LmsError('AUTH_FAILED', 'OAuth token endpoint path mismatch.');
+  }
+}
+
+/**
+ * Silently refresh a stored OAuth credential when expired (or within 60 seconds of expiry,
+ * or unconditionally on upstream 401 when `force: true`). Rotates the vault generation on
+ * success via CAS so long-lived MCP backends automatically recycle the worker with the new token.
+ */
+export async function tryRefreshStoredOAuth(
+  profile: Profile,
+  platform: Platform,
+  options: { store?: Vault; fetcher?: typeof fetch; force?: boolean; skewMs?: number } = {},
+): Promise<{ refreshed: boolean; generation?: string }> {
+  const origin = profile[platform];
+  if (!origin || !platformAuthModes(platform).includes('oauth')) return { refreshed: false };
+  const store = options.store ?? vault;
+  let stored: { generation: string; value: Secret } | null;
+  try {
+    stored = await store.read<Secret>(profile, platform);
+  } catch {
+    return { refreshed: false };
+  }
+  if (!stored || stored.value.kind !== 'oauth') return { refreshed: false };
+  let payload: OAuthTokenPayload;
+  try {
+    payload = OAuthTokenPayloadSchema.parse(JSON.parse(stored.value.value));
+    assertTrustedOAuthTokenEndpoint(platform, origin, payload.tokenEndpoint);
+  } catch {
+    return { refreshed: false };
+  }
+  if (!payload.refreshToken) return { refreshed: false };
+  const skewMs = options.skewMs ?? 60_000;
+  if (!options.force) {
+    if (!payload.expiresAt || Date.parse(payload.expiresAt) - Date.now() >= skewMs) {
+      return { refreshed: false };
+    }
+  }
+  try {
+    const next = await refreshOAuthToken(payload, options.fetcher);
+    const nextGen = await store.write(
+      profile,
+      platform,
+      {
+        ...stored.value,
+        value: JSON.stringify(next),
+        validatedAt: new Date().toISOString(),
+      },
+      stored.generation,
+      { rotateGeneration: true },
+    );
+    return { refreshed: Boolean(nextGen), ...(nextGen ? { generation: nextGen } : {}) };
+  } catch {
+    return { refreshed: false };
   }
 }

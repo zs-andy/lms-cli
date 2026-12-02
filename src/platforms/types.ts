@@ -255,7 +255,8 @@ export interface PlatformDefinition {
   detect?: DetectCapability;
   aliases: Readonly<Record<string, string>>;
   courseArgument: { name: string; type: 'number' | 'string' };
-  login: {
+  /** Cookie-capture policy for the isolated Electron login window. Required when authModes includes 'cookie' (the default); omit for OAuth-only or token-only platforms. */
+  login?: {
     cookieNames: RegExp;
     sessionCookieNames: readonly string[];
     /** Optional regex matching institution-customized session cookies (e.g. MoodleSession*). */

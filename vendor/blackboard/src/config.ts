@@ -17,6 +17,8 @@ export const ConfigSchema = z.object({
   downloadDir: z.string().optional(),
   /** Whether tools that mutate remote state are permitted at all. */
   allowWrites: z.boolean().default(false),
+  /** Optional tiered write mode ('readonly' | 'draft' | 'standard') for defense-in-depth enforcement. */
+  writeMode: z.enum(['readonly', 'draft', 'standard']).optional(),
   /** Extra hostnames the HTTP client may follow redirects to (CDN/file hosts). */
   extraHosts: z.array(z.string()).default([]),
 });
@@ -36,6 +38,11 @@ function envOverrides(): Partial<Config> {
   }
   if (process.env.BLACKBOARD_MCP_ALLOW_WRITES !== undefined) {
     out.allowWrites = process.env.BLACKBOARD_MCP_ALLOW_WRITES === '1';
+  }
+  const rawWriteMode = process.env.BLACKBOARD_MCP_WRITE_MODE;
+  if (rawWriteMode === 'readonly' || rawWriteMode === 'draft' || rawWriteMode === 'standard') {
+    out.writeMode = rawWriteMode;
+    out.allowWrites = rawWriteMode !== 'readonly';
   }
   if (process.env.BLACKBOARD_MCP_DOWNLOAD_DIR) {
     out.downloadDir = process.env.BLACKBOARD_MCP_DOWNLOAD_DIR;

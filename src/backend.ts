@@ -1,7 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { Tool, CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { Ajv } from 'ajv';
+import { Ajv, type ValidateFunction } from 'ajv';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { effectiveMaxUploadBytes, effectiveWriteMode, getProfile, platforms, type Platform, type Profile } from './config.js';
@@ -9,10 +9,11 @@ import { vault } from './vault.js';
 import { assertWritePermitted, isAllowed, platformFor, tierPermitted, writeToolFor } from './policy.js';
 import { LmsError, publicError } from './errors.js';
 import { VERSION } from './version.js';
-import { getPlatform, getWriteTool, isLocalFileTool, isPlatformEnvironment, isWriteTool, toolPlatform } from './platforms/registry.js';
+import { getPlatform, getWriteTool, isLocalFileTool, isPlatformEnvironment, isWriteTool, platformAuthModes, toolPlatform } from './platforms/registry.js';
 import { planOverview } from './platforms/overview.js';
 import type { ReadCall, WriteCategory, WriteMode, WriteTier } from './platforms/types.js';
 import { extractSafeTarget, inspectLocalUploadFiles, recordAudit, type AuditedFile } from './audit.js';
+import { tryRefreshStoredOAuth } from './auth/oauth.js';
 
 export interface Connection {
   tools: Tool[];
@@ -22,6 +23,15 @@ export interface Connection {
 }
 export type Connect = (p: Profile, platform: Platform) => Promise<Connection>;
 const validate = new Ajv({ allErrors: true, strict: false, validateFormats: false });
+const compiledValidators = new WeakMap<object, ValidateFunction>();
+function validatorFor(schema: object): ValidateFunction {
+  let checker = compiledValidators.get(schema);
+  if (!checker) {
+    checker = validate.compile({ ...schema, additionalProperties: false });
+    compiledValidators.set(schema, checker);
+  }
+  return checker;
+}
 const workerPath = fileURLToPath(new URL('./worker.js', import.meta.url));
 
 export const connectUpstream: Connect = async (p, platform) => {
@@ -119,11 +129,44 @@ function classifyDiagnosticError(platform: Platform, profileId: string, diagnost
   return new LmsError('UPSTREAM_FAILED', 'The platform request failed. This is not an empty result.', 'Check scope and IDs; try a smaller request or reauthorize.');
 }
 
+export type OAuthRefresher = (p: Profile, platform: Platform, options?: { force?: boolean }) => Promise<boolean>;
+
 export class Backend {
   private connections = new Map<string, Entry>();
   private cache = new Map<string, ReadResult>();
   private inFlight = new Map<string, Promise<ReadResult>>();
-  constructor(private connect: Connect = connectUpstream, private generation: (p: Profile, s: Platform) => Promise<string | null> = (p, s) => vault.generation(p, s)) {}
+  private inFlightRefresh = new Map<string, Promise<boolean>>();
+  private recentlyRefreshed = new Map<string, number>();
+  constructor(
+    private connect: Connect = connectUpstream,
+    private generation: (p: Profile, s: Platform) => Promise<string | null> = (p, s) => vault.generation(p, s),
+    private refreshOAuth: OAuthRefresher = (p, s, opts) => tryRefreshStoredOAuth(p, s, opts).then(r => r.refreshed),
+  ) {}
+  private async dedupRefreshOAuth(p: Profile, platform: Platform, generation: string, force: boolean): Promise<boolean> {
+    const key = JSON.stringify([p.id, platform, generation]);
+    const recent = this.recentlyRefreshed.get(key);
+    if (recent && Date.now() - recent < 30_000) return true;
+    const active = this.inFlightRefresh.get(key);
+    if (active) return active;
+    const task = (async () => {
+      try {
+        const ok = await this.refreshOAuth(p, platform, { force });
+        if (ok) {
+          this.recentlyRefreshed.set(key, Date.now());
+          for (const [k, ts] of this.recentlyRefreshed) {
+            if (Date.now() - ts >= 30_000) this.recentlyRefreshed.delete(k);
+          }
+        }
+        return ok;
+      } catch {
+        return false;
+      } finally {
+        this.inFlightRefresh.delete(key);
+      }
+    })();
+    this.inFlightRefresh.set(key, task);
+    return task;
+  }
   private async connection(p: Profile, platform: Platform) {
     if (!p[platform]) throw new LmsError('NOT_CONFIGURED', `${platform} is not configured in profile ${p.id}.`);
     const key = JSON.stringify([p.id, platform, p[platform], effectiveWriteMode(p, platform), effectiveMaxUploadBytes(p)]);
@@ -204,13 +247,22 @@ export class Backend {
     return found;
   }
   async call(p: Profile, name: string, args: Record<string, unknown> = {}, options: { fresh?: boolean } = {}): Promise<ReadResult> {
+    return this.executeCall(p, name, args, options, true);
+  }
+  private async executeCall(
+    p: Profile,
+    name: string,
+    args: Record<string, unknown>,
+    options: { fresh?: boolean },
+    allowOAuthRefresh: boolean,
+  ): Promise<ReadResult> {
     const platform = platformFor(name); const started = Date.now();
     const origin = p[platform] ?? '';
     const base = { ok: false, profile: p.id, platform, tool: name, origin, timezone: p.timezone, fetchedAt: new Date().toISOString(), cached: false, elapsedMs: 0, coverage: 'Bounded upstream response, not a complete account export. Check pagination, truncation and per-course failures in data.' };
     try {
       const client = await this.connection(p, platform); const tool = client.tools.find(t => t.name === name);
       if (!tool) throw new LmsError('TOOL_NOT_FOUND', 'Tool unavailable.');
-      const checker = validate.compile({ ...tool.inputSchema, additionalProperties: false });
+      const checker = validatorFor(tool.inputSchema);
       if (!checker(args)) throw new LmsError('BAD_INPUT', checker.errors?.map(e => `${e.instancePath || '/'} ${e.message}`).join('; ') ?? 'Invalid arguments', `Use lms tools --name ${name} for its schema.`);
       const generation = await this.generation(p, platform);
       if (!generation) throw new LmsError('AUTH_REQUIRED', `Sign in to ${platform}.`, `Run lms auth login --profile ${p.id} --platform ${platform}.`);
@@ -223,11 +275,16 @@ export class Backend {
         let data: CallToolResult;
         try { data = await client.call(name, args); }
         catch { throw new LmsError('UPSTREAM_TIMEOUT_OR_PROTOCOL', 'The connector timed out or returned an invalid response.', 'Retry a narrower query. No empty-success result or stale fallback was substituted.'); }
-        if (await this.generation(p, platform) !== generation) throw new LmsError('SESSION_CHANGED', 'Authorization changed during the request; retry with the new session.');
         if (data.isError) {
           const diagnostic = data.content.filter(c => c.type === 'text').map(c => c.text).join(' ');
-          throw classifyDiagnosticError(platform, p.id, diagnostic);
+          const classified = classifyDiagnosticError(platform, p.id, diagnostic);
+          if (classified.code === 'AUTH_REQUIRED' && allowOAuthRefresh && platformAuthModes(platform).includes('oauth')) {
+            const refreshed = await this.dedupRefreshOAuth(p, platform, generation, true);
+            if (refreshed) return this.executeCall(p, name, args, { fresh: true }, false);
+          }
+          throw classified;
         }
+        if (await this.generation(p, platform) !== generation) throw new LmsError('SESSION_CHANGED', 'Authorization changed during the request; retry with the new session.');
         const result: ReadResult = { ...base, ok: true, fetchedAt: new Date().toISOString(), elapsedMs: Date.now() - started, data };
         // Memory-only response caching; never persist raw course data or auth errors in logs.
         if (cacheable && Buffer.byteLength(JSON.stringify(data)) <= 1_000_000) {
@@ -275,7 +332,7 @@ export class Backend {
     try {
       const { platform, tool: spec, mode } = assertWritePermitted(p, name);
       base.writeMode = mode;
-      const client = await this.connection(p, platform);
+      let client = await this.connection(p, platform);
       const upstreamTool = (client.writeTools ?? client.tools).find(t => t.name === name);
       if (!upstreamTool) throw new LmsError('TOOL_NOT_FOUND', 'Write tool unavailable in this connector version.');
 
@@ -285,7 +342,7 @@ export class Backend {
         normalizedArgs.confirm = dryRun ? true : confirmed;
       }
 
-      const checker = validate.compile({ ...upstreamTool.inputSchema, additionalProperties: false });
+      const checker = validatorFor(upstreamTool.inputSchema);
       if (!checker(normalizedArgs)) {
         throw new LmsError(
           'BAD_INPUT',
@@ -295,7 +352,7 @@ export class Backend {
       }
 
       files = await inspectLocalUploadFiles(normalizedArgs, effectiveMaxUploadBytes(p));
-      const generation = await this.generation(p, platform);
+      let generation = await this.generation(p, platform);
 
       if (dryRun) {
         const audit = await recordAudit({
@@ -352,6 +409,19 @@ export class Backend {
 
       if (!generation) {
         throw new LmsError('AUTH_REQUIRED', `Sign in to ${platform}.`, `Run lms auth login --profile ${p.id} --platform ${platform}.`);
+      }
+
+      // Proactively refresh near-expiry OAuth tokens before live mutations so we never
+      // need to replay a non-idempotent write after a 401.
+      if (platformAuthModes(platform).includes('oauth')) {
+        const refreshed = await this.dedupRefreshOAuth(p, platform, generation, false);
+        if (refreshed) {
+          client = await this.connection(p, platform);
+          generation = await this.generation(p, platform);
+          if (!generation) {
+            throw new LmsError('AUTH_REQUIRED', `Sign in to ${platform}.`, `Run lms auth login --profile ${p.id} --platform ${platform}.`);
+          }
+        }
       }
 
       let data: CallToolResult;

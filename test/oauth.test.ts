@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   buildAuthorizationUrl,
   exchangeOAuthCode,
@@ -10,13 +13,16 @@ import {
   refreshOAuthToken,
   runOAuthPkceLogin,
   startLoopbackCallback,
+  tryRefreshStoredOAuth,
 } from '../src/auth/oauth.js';
+import { Backend, type Connect } from '../src/backend.js';
 import { ProfileSchema } from '../src/config.js';
 import { LmsError } from '../src/errors.js';
 import { runtime as canvasRuntime } from '../src/platforms/canvas/runtime.js';
 import { createRegistry, platformDefinitions } from '../src/platforms/registry.js';
 import { example } from '../src/platforms/_template/index.js';
 import type { PlatformDefinition } from '../src/platforms/types.js';
+import { Vault } from '../src/vault.js';
 
 test('generatePkcePair follows RFC 7636 S256 and buildAuthorizationUrl enforces HTTPS', () => {
   const pair = generatePkcePair();
@@ -250,5 +256,116 @@ test('registry fails closed on invalid oauth, download.mcpFields, or online-dire
   ];
   for (const def of invalid) {
     assert.throws(() => createRegistry([...platformDefinitions, def]), /Invalid platform/);
+  }
+});
+
+test('tryRefreshStoredOAuth rotates vault generation with CAS protection and Backend silently refreshes expired OAuth tokens once across concurrent reads', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'lms-oauth-refresh-'));
+  const prevHome = process.env.LMS_HOME;
+  process.env.LMS_HOME = dir;
+  t.after(async () => {
+    if (prevHome === undefined) delete process.env.LMS_HOME;
+    else process.env.LMS_HOME = prevHome;
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const memKey = randomBytes(32);
+  const store = new Vault({ get: async () => memKey, set: async () => {} });
+  const profile = ProfileSchema.parse({
+    id: 'oauth-mcp',
+    label: 'OAuth MCP School',
+    timezone: 'UTC',
+    canvas: 'https://canvas.oauth.edu',
+    writes: { mode: 'draft' },
+  });
+
+  const initialPayload = OAuthTokenPayloadSchema.parse({
+    version: 1,
+    tokenType: 'Bearer',
+    accessToken: 'expired-access-1',
+    refreshToken: 'refresh-1',
+    expiresAt: new Date(Date.now() - 10_000).toISOString(),
+    clientId: 'dev-key',
+    tokenEndpoint: 'https://canvas.oauth.edu/login/oauth2/token',
+  });
+  const gen1 = await store.write(profile, 'canvas', {
+    kind: 'oauth',
+    value: JSON.stringify(initialPayload),
+    validatedAt: new Date(Date.now() - 3600_000).toISOString(),
+  });
+  assert.ok(gen1);
+
+  // 1. Direct tryRefreshStoredOAuth rotates generation and updates stored access/refresh tokens
+  let tokenHits = 0;
+  const refreshed = await tryRefreshStoredOAuth(profile, 'canvas', {
+    store,
+    fetcher: async () => {
+      tokenHits++;
+      return Response.json({ access_token: 'fresh-access-2', refresh_token: 'refresh-2', expires_in: 3600 });
+    },
+  });
+  assert.equal(refreshed.refreshed, true);
+  assert.equal(tokenHits, 1);
+  assert.ok(refreshed.generation && refreshed.generation !== gen1);
+  const after = await store.read<{ kind: string; value: string }>(profile, 'canvas');
+  assert.equal(after?.generation, refreshed.generation);
+  assert.equal(JSON.parse(after!.value.value).accessToken, 'fresh-access-2');
+
+  // 2. Non-forced refresh skips when token is still fresh (>60s remaining)
+  const skipped = await tryRefreshStoredOAuth(profile, 'canvas', {
+    store,
+    fetcher: async () => { throw new Error('Should not refresh a non-expiring token'); },
+  });
+  assert.equal(skipped.refreshed, false);
+
+  // 3. Backend.call() deduplicates silent OAuth refresh across 4 concurrent 401 reads, recycles worker, and succeeds
+  let currentGen = 'gen-expired';
+  let workerEpoch = 0;
+  let refreshCalls = 0;
+  const connect: Connect = async () => {
+    const epoch = ++workerEpoch;
+    return {
+      tools: [
+        { name: 'canvas_list_courses', inputSchema: { type: 'object', properties: { page: { type: 'number' } } } },
+      ],
+      writeTools: [
+        { name: 'canvas_upload_file', inputSchema: { type: 'object', properties: { file_path: { type: 'string' } } } },
+      ],
+      call: async (name) => {
+        if (epoch === 1) {
+          return { isError: true, content: [{ type: 'text', text: '401 AUTH_REQUIRED token expired' }] };
+        }
+        return { content: [{ type: 'text', text: `${name}:epoch-${epoch}` }] };
+      },
+      close: async () => {},
+    };
+  };
+
+  const backend = new Backend(
+    connect,
+    async () => currentGen,
+    async (_p, _pl, opts) => {
+      refreshCalls++;
+      if (opts?.force) {
+        await new Promise(r => setTimeout(r, 20));
+        currentGen = 'gen-refreshed';
+        return true;
+      }
+      return false;
+    },
+  );
+  t.after(() => backend.close());
+
+  const parallel = await Promise.all([
+    backend.call(profile, 'canvas_list_courses', { page: 1 }),
+    backend.call(profile, 'canvas_list_courses', { page: 2 }),
+    backend.call(profile, 'canvas_list_courses', { page: 3 }),
+    backend.call(profile, 'canvas_list_courses', { page: 4 }),
+  ]);
+  assert.equal(refreshCalls, 1, 'concurrent 401s must share a single refresh exchange');
+  assert.equal(workerEpoch, 2, 'worker must be recycled once after generation rotation');
+  for (const res of parallel) {
+    assert.equal(res.ok, true);
+    assert.equal((res.data?.content[0] as any)?.text, 'canvas_list_courses:epoch-2');
   }
 });

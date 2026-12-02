@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { getProfile, type Platform, type Profile, platforms } from '../config.js';
 import { vault, type Secret } from '../vault.js';
 import { LmsError } from '../errors.js';
+import { platformAuthModes, platformSupportsCookieLogin } from '../platforms/registry.js';
 import { installedElectron } from './runtime.js';
 
 const LOGIN_TIMEOUT_MS = 15 * 60_000;
@@ -26,10 +27,21 @@ export function isBackgroundAuth(env: NodeJS.ProcessEnv = process.env): boolean 
   return env.LMS_AUTH_BACKGROUND === '1';
 }
 
+export function authRemediationHint(profileId: string, platform: Platform): string {
+  const modes = platformAuthModes(platform);
+  const commands: string[] = [];
+  if (platformSupportsCookieLogin(platform)) commands.push(`lms auth login --profile ${profileId} --platform ${platform}`);
+  if (modes.includes('oauth')) commands.push(`lms auth oauth --profile ${profileId} --platform ${platform}`);
+  if (modes.includes('token')) commands.push(`lms auth token --profile ${profileId} --platform ${platform} --stdin`);
+  return commands.length
+    ? `Run ${commands.join(' or ')}.`
+    : `Authorize ${platform} for profile ${profileId}.`;
+}
+
 export async function authStatus(p: Profile) {
   const results = await Promise.all(platforms(p).map(async platform => {
     const saved = await vault.read<Secret>(p, platform);
-    return { platform, authorized: !!saved, validatedAt: saved?.value.validatedAt ?? null, liveChecked: false };
+    return { platform, authorized: !!saved, authKind: saved?.value.kind ?? null, validatedAt: saved?.value.validatedAt ?? null, liveChecked: false };
   }));
   return {
     profile: p.id,
@@ -88,11 +100,26 @@ export function authCommand(
 
 export function startLogin(p: Profile, platform?: Platform, spawnImpl: typeof spawn = spawn) {
   if (platform && !p[platform]) throw new LmsError('NOT_CONFIGURED', 'That platform is not configured.');
+  if (platform && !platformSupportsCookieLogin(platform)) {
+    throw new LmsError(
+      'UNSUPPORTED_AUTH_MODE',
+      `${platform} does not use interactive browser cookie sign-in.`,
+      authRemediationHint(p.id, platform),
+    );
+  }
   const existing = [...jobs.values()].find(j => j.profile === p.id && j.state === 'running');
   if (existing) return { id: existing.id, state: existing.state, background: existing.background, profile: existing.profile, platforms: existing.platforms, note: 'An authorization attempt is already running. Wait for it to finish.' };
 
-  const selected = platform ? [platform] : platforms(p);
-  if (!selected.length) throw new LmsError('NOT_CONFIGURED', 'No LMS platform is configured for this profile.');
+  const configured = platforms(p);
+  if (!configured.length) throw new LmsError('NOT_CONFIGURED', 'No LMS platform is configured for this profile.');
+  const selected = platform ? [platform] : configured.filter(platformSupportsCookieLogin);
+  if (!selected.length) {
+    throw new LmsError(
+      'UNSUPPORTED_AUTH_MODE',
+      'None of the configured platforms on this profile use interactive browser cookie sign-in.',
+      configured.map(pl => authRemediationHint(p.id, pl)).join(' '),
+    );
+  }
   const launch = authCommand(p, platform);
   const startedAt = new Date().toISOString();
   let child: ChildProcess;

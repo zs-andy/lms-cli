@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, session, type WebContents, type IpcMainEvent, type IpcMainInvokeEvent, type Session as ElectronSession } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { getProfile, loadConfig, Platform, platforms, type Profile, type Platform as PlatformType } from '../config.js';
-import { getPlatform } from '../platforms/registry.js';
+import { getPlatform, platformSupportsCookieLogin } from '../platforms/registry.js';
 import { matchesBaseUrl, probeUrlFor } from '../url.js';
 import { cookieHeader, allowedNavigation } from './cookies.js';
 import { validateInWorker } from './validate.js';
@@ -9,11 +9,6 @@ import { authorizationHTML, resolveUiLocale, statusFallbackMessage, type AuthSta
 import { attachSchoolPage } from './school-view.js';
 import { loginStore, loginPage, loginSummary, canRestoreLogin, matchesLoginForm, LoginOptions, LoginAttempt, type LoginSummary } from './preferences.js';
 
-let controller: BrowserWindow;
-let busy = false;
-let messageKey: AuthStatusKey = 'ready';
-let message = statusFallbackMessage('ready');
-let abort: AbortController | undefined;
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i >= 0 ? process.argv[i + 1] : undefined; };
 const fromCLI = process.argv.includes('--from-cli');
 const fromProfile = arg('--profile');
@@ -23,18 +18,43 @@ const backgroundLogin = directLogin && (process.env.LMS_AUTH_BACKGROUND === '1' 
 if (backgroundLogin && process.platform === 'darwin' && typeof app.setActivationPolicy === 'function') {
   app.setActivationPolicy('prohibited');
 }
-let currentPlatform: PlatformType | undefined;
-let loginUrl = '';
-let optionsPending: Promise<void> = Promise.resolve();
-let optionsSaving = false;
-const preferences: Record<string, Partial<Record<PlatformType, LoginSummary>>> = Object.create(null);
+
 type LoginContext = LoginAttempt & { windows: Set<BrowserWindow>; contents: Set<WebContents> };
-const loginWindows = new Map<number, LoginContext>();
-let activeLogin: { profile: Profile; platforms: PlatformType[]; automationStopped: boolean } | undefined;
+type ActiveLoginSession = { profile: Profile; platforms: PlatformType[]; automationStopped: boolean };
+
+interface AuthAppState {
+  controller?: BrowserWindow;
+  busy: boolean;
+  messageKey: AuthStatusKey;
+  message: string;
+  abort?: AbortController;
+  currentPlatform?: PlatformType;
+  loginUrl: string;
+  optionsPending: Promise<void>;
+  optionsSaving: boolean;
+  activeLogin?: ActiveLoginSession;
+  readonly preferences: Record<string, Partial<Record<PlatformType, LoginSummary>>>;
+  readonly loginWindows: Map<number, LoginContext>;
+}
+
+const state: AuthAppState = {
+  busy: false,
+  messageKey: 'ready',
+  message: statusFallbackMessage('ready'),
+  loginUrl: '',
+  optionsPending: Promise.resolve(),
+  optionsSaving: false,
+  preferences: Object.create(null),
+  loginWindows: new Map(),
+};
+
+function cookiePlatformsOf(p: Profile): PlatformType[] {
+  return platforms(p).filter(platformSupportsCookieLogin);
+}
 
 function setStatus(key: AuthStatusKey) {
-  messageKey = key;
-  message = statusFallbackMessage(key);
+  state.messageKey = key;
+  state.message = statusFallbackMessage(key);
 }
 
 function activeLocale(): string {
@@ -42,18 +62,18 @@ function activeLocale(): string {
 }
 
 function stopAutomation() {
-  if (activeLogin) activeLogin.automationStopped = true;
-  for (const context of new Set(loginWindows.values())) {
+  if (state.activeLogin) state.activeLogin.automationStopped = true;
+  for (const context of new Set(state.loginWindows.values())) {
     context.stopAutomation();
     for (const contents of context.contents) if (!contents.isDestroyed()) contents.send('lms:stop-automation');
   }
 }
 
 function cancelLogin() {
-  if (!busy) return;
+  if (!state.busy) return;
   stopAutomation();
   setStatus('cancellingLogin');
-  abort?.abort();
+  state.abort?.abort();
 }
 
 function persistentPartition(profileId: string, platform: PlatformType) {
@@ -71,23 +91,23 @@ const push = async () => {
   const s = {
     profiles: c.profiles,
     active: fromProfile ?? c.active,
-    lockedProfile: activeLogin?.profile.id ?? fromProfile,
+    lockedProfile: state.activeLogin?.profile.id ?? fromProfile,
     lockedPlatform: fromProfile ? arg('--platform') : undefined,
-    currentPlatform,
-    loginUrl,
-    preferences,
-    busy,
-    message,
-    messageKey,
+    currentPlatform: state.currentPlatform,
+    loginUrl: state.loginUrl,
+    preferences: state.preferences,
+    busy: state.busy,
+    message: state.message,
+    messageKey: state.messageKey,
     locale: activeLocale(),
   };
-  if (controller && !controller.isDestroyed()) controller.webContents.send('lms:update', s);
+  if (state.controller && !state.controller.isDestroyed()) state.controller.webContents.send('lms:update', s);
   return s;
 };
 
 function loginSender(event: IpcMainEvent | IpcMainInvokeEvent) {
   if (event.senderFrame !== event.sender.mainFrame) return;
-  const context = loginWindows.get(event.sender.id);
+  const context = state.loginWindows.get(event.sender.id);
   const page = loginPage(event.senderFrame.url);
   return context && page ? { context, page } : undefined;
 }
@@ -95,8 +115,8 @@ function loginSender(event: IpcMainEvent | IpcMainInvokeEvent) {
 function harden(contents: WebContents, context: LoginContext) {
   context.contents.add(contents);
   const id = contents.id;
-  loginWindows.set(id, context);
-  contents.on('destroyed', () => { loginWindows.delete(id); context.contents.delete(contents); });
+  state.loginWindows.set(id, context);
+  contents.on('destroyed', () => { state.loginWindows.delete(id); context.contents.delete(contents); });
   contents.on('will-navigate', (event, url) => { if (!allowedNavigation(url)) event.preventDefault(); });
   contents.on('will-redirect', (event, url) => { if (!allowedNavigation(url)) event.preventDefault(); });
   contents.on('will-attach-webview', event => event.preventDefault());
@@ -108,7 +128,7 @@ function harden(contents: WebContents, context: LoginContext) {
     return {
       action: 'allow',
       overrideBrowserWindowOptions: {
-        parent: controller,
+        parent: state.controller,
         ...(backgroundLogin ? { show: false, focusable: false } : {}),
         webPreferences: {
           disableDialogs: backgroundLogin,
@@ -132,7 +152,9 @@ function harden(contents: WebContents, context: LoginContext) {
 
 async function authorize(p: Profile, platform: PlatformType, ephemeral: ElectronSession, signal: AbortSignal) {
   signal.throwIfAborted();
-  await optionsPending;
+  await state.optionsPending;
+  const loginPolicy = getPlatform(platform).login;
+  if (!loginPolicy) throw new Error('Platform does not support browser cookie sign-in');
   let saved = null;
   let savedTotp = null;
   try {
@@ -143,7 +165,8 @@ async function authorize(p: Profile, platform: PlatformType, ephemeral: Electron
   }
   const context: LoginContext = Object.assign(new LoginAttempt(saved, savedTotp), { windows: new Set<BrowserWindow>(), contents: new Set<WebContents>() });
   signal.throwIfAborted();
-  if (activeLogin?.automationStopped) context.stopAutomation();
+  if (state.activeLogin?.automationStopped) context.stopAutomation();
+  const controller = state.controller!;
   await new Promise<void>((resolve, reject) => {
     controller.setTitle(`lms-cli · ${p.label}`);
     controller.setContentSize(1040, 780);
@@ -167,12 +190,12 @@ async function authorize(p: Profile, platform: PlatformType, ephemeral: Electron
     const cancelled = () => finish(new Error('cancelled'));
     signal.addEventListener('abort', cancelled, { once: true });
     contents.on('destroyed', () => { if (!done) finish(new Error('cancelled')); });
-    contents.on('did-navigate', (_event, url) => { if (!done) { loginUrl = loginPage(url) ?? ''; void push(); } });
+    contents.on('did-navigate', (_event, url) => { if (!done) { state.loginUrl = loginPage(url) ?? ''; void push(); } });
     const check = async () => {
       if (done || validating || signal.aborted || contents.isDestroyed() || contents.isLoadingMainFrame()) return;
       const url = contents.getURL();
       if (!allowedNavigation(url) || !matchesBaseUrl(url, p[platform]!)) return;
-      const probeUrl = probeUrlFor(p[platform]!, getPlatform(platform).login.probePath);
+      const probeUrl = probeUrlFor(p[platform]!, loginPolicy.probePath);
       const header = cookieHeader(platform, p[platform]!, await ephemeral.cookies.get({ url: probeUrl }));
       if (!header || (header === lastHeader && Date.now() - lastProbe < 12000)) return;
       lastHeader = header;
@@ -182,13 +205,13 @@ async function authorize(p: Profile, platform: PlatformType, ephemeral: Electron
         setStatus('validating');
         await push();
         await validateInWorker(p, platform, { kind: 'cookie', value: header, userAgent: contents.getUserAgent() }, signal);
-        await optionsPending;
+        await state.optionsPending;
         if (done || signal.aborted) return;
         if (context.record?.rememberPassword && context.candidate) {
           try {
             await loginStore.saveVerified(p, platform, context.candidate);
             if (done || signal.aborted) return;
-            (preferences[p.id] ??= {})[platform] = loginSummary(await loginStore.read(p, platform), await loginStore.readTotp(p, platform));
+            (state.preferences[p.id] ??= {})[platform] = loginSummary(await loginStore.read(p, platform), await loginStore.readTotp(p, platform));
             if (done || signal.aborted) return;
           } catch {
             if (done || signal.aborted) return;
@@ -219,7 +242,7 @@ async function authorize(p: Profile, platform: PlatformType, ephemeral: Electron
       // Electron can reject loadURL with ERR_ABORTED when the LMS immediately
       // redirects to its IdP. The redirected page is already usable.
       const current = contents.getURL();
-      if (allowedNavigation(current)) { loginUrl = loginPage(current) ?? loginUrl; void push(); return; }
+      if (allowedNavigation(current)) { state.loginUrl = loginPage(current) ?? state.loginUrl; void push(); return; }
       setStatus('pageLoadFailed');
       void push();
     });
@@ -227,28 +250,28 @@ async function authorize(p: Profile, platform: PlatformType, ephemeral: Electron
 }
 
 async function start(profileId: string, selection: string) {
-  if (busy) return;
+  if (state.busy) return;
   if (fromProfile && profileId !== fromProfile) throw new Error('Profile does not match the requested authorization');
   if (fromProfile && arg('--platform') && arg('--platform') !== 'all' && selection !== arg('--platform')) throw new Error('Platform does not match the requested authorization');
-  busy = true;
-  abort = new AbortController();
+  state.busy = true;
+  state.abort = new AbortController();
   const sessions: Array<{ platform: PlatformType; store: ElectronSession }> = [];
-  const timeout = setTimeout(() => abort?.abort(), 15 * 60_000);
+  const timeout = setTimeout(() => state.abort?.abort(), 15 * 60_000);
   let success = false;
   let activeProfile: Profile | undefined;
   try {
     const p = await getProfile(profileId);
     activeProfile = p;
-    const selected = selection === 'all' ? platforms(p) : [Platform.parse(selection)];
-    if (selected.some(s => !p[s])) throw new Error('Platform missing');
-    abort.signal.throwIfAborted();
-    activeLogin = { profile: p, platforms: selected, automationStopped: false };
+    const selected = selection === 'all' ? cookiePlatformsOf(p) : [Platform.parse(selection)];
+    if (!selected.length || selected.some(s => !p[s] || !platformSupportsCookieLogin(s))) throw new Error('Platform missing or does not support cookie sign-in');
+    state.abort.signal.throwIfAborted();
+    state.activeLogin = { profile: p, platforms: selected, automationStopped: false };
     let completed = 0;
     for (const platform of selected) {
-      abort.signal.throwIfAborted();
-      currentPlatform = platform;
-      loginUrl = p[platform]!;
-      const pref = preferences[p.id]?.[platform];
+      state.abort.signal.throwIfAborted();
+      state.currentPlatform = platform;
+      state.loginUrl = p[platform]!;
+      const pref = state.preferences[p.id]?.[platform];
       if (backgroundLogin && !(pref?.rememberPassword && pref.autoLogin && pref.hasPassword)) continue;
       setStatus(pref?.autoLogin && pref.hasPassword ? 'autoLoginPreparing' : 'loginInSchoolPage');
       if (!pref?.rememberPassword) await clearPersistentPartition(p.id, platform);
@@ -261,35 +284,35 @@ async function start(profileId: string, selection: string) {
       store.setPermissionCheckHandler(() => false);
       store.on('will-download', event => event.preventDefault());
       await push();
-      const signal = backgroundLogin ? AbortSignal.any([abort.signal, AbortSignal.timeout(45_000)]) : abort.signal;
+      const signal = backgroundLogin ? AbortSignal.any([state.abort.signal, AbortSignal.timeout(45_000)]) : state.abort.signal;
       try { await authorize(p, platform, store, signal); completed++; }
-      catch (error) { if (!backgroundLogin || abort.signal.aborted) throw error; }
+      catch (error) { if (!backgroundLogin || state.abort.signal.aborted) throw error; }
     }
     success = completed === selected.length;
   } catch {
-    setStatus(abort?.signal.aborted ? 'cancelled' : 'failedRetry');
+    setStatus(state.abort?.signal.aborted ? 'cancelled' : 'failedRetry');
   } finally {
     clearTimeout(timeout);
-    abort?.abort();
-    activeLogin = undefined;
-    currentPlatform = undefined;
-    loginUrl = '';
+    state.abort?.abort();
+    state.activeLogin = undefined;
+    state.currentPlatform = undefined;
+    state.loginUrl = '';
     try {
       for (const { platform, store } of sessions) {
-        if (!activeProfile || !preferences[activeProfile.id]?.[platform]?.rememberPassword) {
+        if (!activeProfile || !state.preferences[activeProfile.id]?.[platform]?.rememberPassword) {
           await store.clearStorageData();
           await store.clearCache();
         }
       }
     } finally {
-      busy = false;
+      state.busy = false;
       await push();
     }
   }
   if (fromCLI) app.exit(success ? 0 : 2);
 }
 
-app.on('window-all-closed', () => { abort?.abort(); app.exit(busy ? 2 : 0); });
+app.on('window-all-closed', () => { state.abort?.abort(); app.exit(state.busy ? 2 : 0); });
 
 // Do not use top-level `await app.whenReady()` here. Electron emits the ready
 // event only after the main module returns to its event loop; awaiting it while
@@ -298,11 +321,11 @@ app.on('window-all-closed', () => { abort?.abort(); app.exit(busy ? 2 : 0); });
 async function boot() {
   await app.whenReady();
   const config = await loadConfig();
-  for (const p of config.profiles) for (const platform of platforms(p)) {
-    try { (preferences[p.id] ??= {})[platform] = loginSummary(await loginStore.read(p, platform), await loginStore.readTotp(p, platform)); }
+  for (const p of config.profiles) for (const platform of cookiePlatformsOf(p)) {
+    try { (state.preferences[p.id] ??= {})[platform] = loginSummary(await loginStore.read(p, platform), await loginStore.readTotp(p, platform)); }
     catch { setStatus('savedOptionsReadError'); }
   }
-  controller = new BrowserWindow({
+  const controller = new BrowserWindow({
     show: false,
     focusable: !backgroundLogin,
     width: directLogin ? 1040 : 480,
@@ -320,13 +343,14 @@ async function boot() {
       sandbox: true,
     },
   });
+  state.controller = controller;
   controller.center();
   controller.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   controller.webContents.on('will-navigate', e => e.preventDefault());
   controller.webContents.on('before-input-event', (event, input) => {
     if (input.type === 'keyDown' && input.key === 'Escape') { event.preventDefault(); cancelLogin(); }
   });
-  controller.on('close', () => { abort?.abort(); for (const w of BrowserWindow.getAllWindows()) if (w !== controller) w.destroy(); });
+  controller.on('close', () => { state.abort?.abort(); for (const w of BrowserWindow.getAllWindows()) if (w !== controller) w.destroy(); });
   ipcMain.handle('lms:state', e => { if (e.sender !== controller.webContents) throw new Error(); return push(); });
   ipcMain.handle('lms:login', (e, id, platform) => {
     if (e.sender !== controller.webContents) throw new Error();
@@ -339,42 +363,42 @@ async function boot() {
   });
   ipcMain.handle('lms:stop-auto', async e => {
     if (e.sender !== controller.webContents || e.senderFrame !== controller.webContents.mainFrame) throw new Error('Not authorized');
-    const active = activeLogin;
+    const active = state.activeLogin;
     if (!active) return push();
     stopAutomation(); // Synchronous revocation before any keychain/disk awaits.
     try {
       for (const platform of active.platforms) {
         const saved = await loginStore.read(active.profile, platform);
-        if (saved) (preferences[active.profile.id] ??= {})[platform] = await loginStore.setOptions(active.profile, platform, { rememberPassword: true, autoLogin: false });
+        if (saved) (state.preferences[active.profile.id] ??= {})[platform] = await loginStore.setOptions(active.profile, platform, { rememberPassword: true, autoLogin: false });
       }
-      if (activeLogin === active) setStatus('autoLoginStopped');
+      if (state.activeLogin === active) setStatus('autoLoginStopped');
     } catch {
-      if (activeLogin === active) setStatus('autoLoginStopSaveFailed');
+      if (state.activeLogin === active) setStatus('autoLoginStopSaveFailed');
     }
     return push();
   });
   ipcMain.handle('lms:login-options', async (e, id, selection, input) => {
-    if (e.sender !== controller.webContents || e.senderFrame !== controller.webContents.mainFrame || optionsSaving || (fromProfile && id !== fromProfile)) throw new Error('Login options unavailable');
+    if (e.sender !== controller.webContents || e.senderFrame !== controller.webContents.mainFrame || state.optionsSaving || (fromProfile && id !== fromProfile)) throw new Error('Login options unavailable');
     if (fromProfile && arg('--platform') && arg('--platform') !== 'all' && selection !== arg('--platform')) throw new Error('Platform does not match the requested authorization');
-    if (busy && (activeLogin?.profile.id !== id || selection !== currentPlatform)) throw new Error('Active login does not match');
+    if (state.busy && (state.activeLogin?.profile.id !== id || selection !== state.currentPlatform)) throw new Error('Active login does not match');
     const options = LoginOptions.parse(input);
-    const active = activeLogin;
-    const previous = new Map([...new Set(loginWindows.values())].map(context => [context, context.record]));
+    const active = state.activeLogin;
+    const previous = new Map([...new Set(state.loginWindows.values())].map(context => [context, context.record]));
     // Capture consent/revoke automation synchronously, even while vault I/O waits.
-    if (busy && !options.autoLogin) stopAutomation();
+    if (state.busy && !options.autoLogin) stopAutomation();
     for (const context of previous.keys()) context.updateOptions(options);
-    optionsSaving = true;
+    state.optionsSaving = true;
     const save = (async () => {
       try {
         const p = active?.profile ?? await getProfile(id);
-        const selected = selection === 'all' ? platforms(p) : [Platform.parse(selection)];
-        if (selected.some(platform => !p[platform])) throw new Error();
+        const selected = selection === 'all' ? cookiePlatformsOf(p) : [Platform.parse(selection)];
+        if (!selected.length || selected.some(platform => !p[platform] || !platformSupportsCookieLogin(platform))) throw new Error();
         for (const platform of selected) {
-          (preferences[p.id] ??= {})[platform] = await loginStore.setOptions(p, platform, options);
+          (state.preferences[p.id] ??= {})[platform] = await loginStore.setOptions(p, platform, options);
           if (!options.rememberPassword) await clearPersistentPartition(p.id, platform);
         }
-        const ready = selected.every(platform => preferences[p.id]?.[platform]?.hasPassword);
-        if (activeLogin === active) {
+        const ready = selected.every(platform => state.preferences[p.id]?.[platform]?.hasPassword);
+        if (state.activeLogin === active) {
           setStatus(!options.rememberPassword ? 'optionsDisabled'
             : !ready ? 'optionsPendingSave'
             : options.autoLogin ? 'optionsAutoEnabled' : 'optionsRememberOnly');
@@ -384,10 +408,10 @@ async function boot() {
         for (const [context, record] of previous) if (context.contents.size) { context.record = record; if (!record) context.candidate = undefined; }
         throw new Error('Could not save sign-in options. Check your system keychain and retry.');
       } finally {
-        optionsSaving = false;
+        state.optionsSaving = false;
       }
     })();
-    optionsPending = save.then(() => {}, () => {});
+    state.optionsPending = save.then(() => {}, () => {});
     await save;
     return push();
   });
@@ -437,9 +461,9 @@ async function boot() {
   if (!backgroundLogin) { controller.show(); controller.focus(); controller.moveTop(); }
   const initial = config.profiles.find(p => p.id === (fromProfile ?? config.active));
   const selection = fromProfile ? arg('--platform') ?? 'all' : 'all';
-  const selected = initial ? (selection === 'all' ? platforms(initial) : [Platform.parse(selection)]) : [];
+  const selected = initial ? (selection === 'all' ? cookiePlatformsOf(initial) : [Platform.parse(selection)].filter(platformSupportsCookieLogin)) : [];
   if (!initial && backgroundLogin) { app.exit(2); return; }
-  if (initial && (fromProfile || canRestoreLogin(selected, preferences[initial.id]))) {
+  if (initial && selected.length && (fromProfile || canRestoreLogin(selected, state.preferences[initial.id]))) {
     void start(initial.id, selection).catch(() => {
       if (backgroundLogin) { app.exit(2); return; }
       setStatus('restoreFailed');

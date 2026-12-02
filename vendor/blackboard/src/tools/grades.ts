@@ -53,10 +53,19 @@ function letterGrade(
 
 
 /** Writes are off by default; every write tool goes through this. */
-function assertWritesEnabled(allowed: boolean): void {
-  if (!allowed) {
-    throw new BlackboardError('FORBIDDEN', 'Writes are disabled on this server.', {
+function assertWritesEnabled(
+  config: { allowWrites: boolean; writeMode?: 'readonly' | 'draft' | 'standard' },
+  required: 'draft' | 'standard' = 'standard',
+): void {
+  const mode = config.writeMode ?? (config.allowWrites ? 'standard' : 'readonly');
+  if (mode === 'readonly') {
+    throw new BlackboardError('FORBIDDEN', 'WRITES_DISABLED: Writes are disabled on this server.', {
       hint: 'This server is read-only unless BLACKBOARD_MCP_ALLOW_WRITES=1 is set in its environment. Submitting coursework is deliberately opt-in.',
+    });
+  }
+  if (required === 'standard' && mode !== 'standard') {
+    throw new BlackboardError('FORBIDDEN', 'WRITES_DISABLED: Final submissions require standard write mode (current mode is draft).', {
+      hint: 'Enable standard mode via lms profiles writes <id> --mode standard --yes before submitting.',
     });
   }
 }
@@ -465,7 +474,7 @@ export function registerGradeTools(server: McpServer): void {
     },
     guard('bb_save_draft', async ({ courseId, columnId, text: body }) => {
       const client = await getClient();
-      assertWritesEnabled(client.config.allowWrites);
+      assertWritesEnabled(client.config, 'draft');
 
       const column = await client.getGradeColumn(courseId, columnId);
       const draft = await client.createDraftAttempt(courseId, columnId);
@@ -514,7 +523,7 @@ export function registerGradeTools(server: McpServer): void {
     },
     guard('bb_submit_assignment', async (args) => {
       const client = await getClient();
-      assertWritesEnabled(client.config.allowWrites);
+      assertWritesEnabled(client.config, 'standard');
 
       if (args.confirm !== true) {
         throw new BlackboardError('BAD_INPUT', 'Submission refused: confirm was not true.', {
@@ -780,7 +789,7 @@ export function registerGradeTools(server: McpServer): void {
     },
     guard('bb_submit_quiz_attempt', async (args) => {
       const client = await getClient();
-      assertWritesEnabled(client.config.allowWrites);
+      assertWritesEnabled(client.config, 'standard');
 
       if (args.confirm !== true) {
         throw new BlackboardError('BAD_INPUT', 'Submission refused: confirm was not true.', {
@@ -845,7 +854,7 @@ export function registerGradeTools(server: McpServer): void {
     },
     guard('bb_start_quiz_attempt', async ({ courseId, columnId }) => {
       const client = await getClient();
-      assertWritesEnabled(client.config.allowWrites);
+      assertWritesEnabled(client.config, 'standard');
 
       const column = await client.getGradeColumn(courseId, columnId);
       const attempt = await client.createDraftAttempt(courseId, columnId);
@@ -913,7 +922,7 @@ export function registerGradeTools(server: McpServer): void {
     },
     guard('bb_save_quiz_answer', async (args) => {
       const client = await getClient();
-      assertWritesEnabled(client.config.allowWrites);
+      assertWritesEnabled(client.config, 'standard');
 
       const answers = await client.listAttemptAnswers(args.courseId, args.attemptId);
       if (answers.length === 0) {

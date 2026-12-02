@@ -2,9 +2,6 @@ import { listPresets, stateHome, type Platform } from './config.js';
 import { LmsError } from './errors.js';
 import { platformDefinitions, platformIds } from './platforms/registry.js';
 import { loadCustomSchoolCatalog } from './school-catalog.js';
-import { CANVAS_DIRECTORY, directoryOrigin } from './platforms/canvas/discovery.js';
-
-export { CANVAS_DIRECTORY, directoryOrigin };
 
 const unsafeText = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/;
 export type SchoolMatch = {

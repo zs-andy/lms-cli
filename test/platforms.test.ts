@@ -5,7 +5,8 @@ import { createRegistry, getPlatform, isPlatformEnvironment, platformDefinitions
 import { example } from '../src/platforms/_template/index.js';
 import { planOverview } from '../src/platforms/overview.js';
 import type { PlatformDefinition } from '../src/platforms/types.js';
-import { Platform, ProfileFields, ProfileSchema, platforms, polyu } from '../src/config.js';
+import { bundledPresetProfile, Platform, ProfileFields, ProfileSchema, platforms } from '../src/config.js';
+const polyu = bundledPresetProfile('polyu');
 import { isAllowed, platformFor } from '../src/policy.js';
 import { Backend } from '../src/backend.js';
 import { configureEnvironment, validateCredential } from '../src/adapter.js';
@@ -113,11 +114,11 @@ test('invalid credentials are rejected before a platform runtime can use them', 
 });
 
 test('public core and platform metadata never import vendor implementations directly', async () => {
-  for (const directory of ['../src/', '../src/auth/']) {
+  for (const directory of ['../src/', '../src/cli/', '../src/auth/']) {
     for (const name of await readdir(new URL(directory, import.meta.url))) {
       if (!name.endsWith('.ts')) continue;
       const source = await readFile(new URL(`${directory}${name}`, import.meta.url), 'utf8');
-      assert.doesNotMatch(source, /(?:from\s*|import\s*\()['"][^'"]*vendor\//, name);
+      assert.doesNotMatch(source, /(?:from\s*|import\s*\()['"][^'"]*vendor\//, `${directory}${name}`);
     }
   }
   for (const { id } of platformDefinitions) {
@@ -126,24 +127,64 @@ test('public core and platform metadata never import vendor implementations dire
   }
 });
 
-test('core routing files stay platform-agnostic with zero hardcoded platform ID branches', async () => {
+test('core routing files stay platform-agnostic with zero hardcoded platform ID branches or school symbols', async () => {
+  const cliFiles = (await readdir(new URL('../src/cli/', import.meta.url)))
+    .filter(name => name.endsWith('.ts'))
+    .map(name => `../src/cli/${name}`);
   const coreFiles = [
     '../src/cli.ts',
+    ...cliFiles,
     '../src/mcp.ts',
     '../src/backend.ts',
     '../src/adapter.ts',
     '../src/clients.ts',
+    '../src/config.ts',
     '../src/detect.ts',
     '../src/guide.ts',
+    '../src/schools.ts',
     '../src/setup.ts',
     '../src/school-selection.ts',
-    '../src/auth/oauth.ts',
+    '../src/auth/app.ts',
     '../src/auth/cookies.ts',
+    '../src/auth/launch.ts',
+    '../src/auth/oauth.ts',
+    '../src/auth/ui.ts',
   ];
   for (const rel of coreFiles) {
     const source = await readFile(new URL(rel, import.meta.url), 'utf8');
     assert.doesNotMatch(source, /['"](?:canvas|blackboard|moodle)['"]/i, `${rel} must not hardcode built-in platform IDs`);
+    assert.doesNotMatch(source, /\bexport\s+const\s+polyu\b/, `${rel} must not hardcode school-specific exports`);
   }
+});
+
+test('pure OAuth/token platforms can register cleanly without a cookie login policy, while cookie platforms still require one', () => {
+  const { login: _omitted, ...withoutLogin } = example;
+  const oauthOnly: PlatformDefinition = {
+    ...withoutLogin,
+    id: 'classroom',
+    label: 'Classroom',
+    authModes: ['oauth'],
+    oauth: {
+      resolveEndpoints: () => ({
+        authorizationEndpoint: 'https://accounts.example.edu/o/oauth2/v2/auth',
+        tokenEndpoint: 'https://oauth2.example.edu/token',
+      }),
+      defaultScopes: ['classroom.courses.readonly'],
+    },
+    environmentPrefixes: ['CLASSROOM_'],
+    readTools: ['classroom_list_courses', 'classroom_whoami'],
+    aliases: { courses: 'classroom_list_courses' },
+    probes: { identity: { tool: 'classroom_whoami' }, courses: { tool: 'classroom_list_courses' } },
+  };
+  const reg = createRegistry([...platformDefinitions, oauthOnly]);
+  assert.equal(reg.byId.get('classroom')?.login, undefined);
+  assert.equal(reg.byTool.get('classroom_list_courses')?.id, 'classroom');
+
+  // Default/cookie platform without login policy MUST fail closed
+  assert.throws(
+    () => createRegistry([...platformDefinitions, { ...withoutLogin, id: 'broken', environmentPrefixes: ['BROKEN_'], readTools: ['broken_me'], aliases: {}, probes: { identity: { tool: 'broken_me' }, courses: { tool: 'broken_me' } } }]),
+    /login cookie policy is missing/,
+  );
 });
 
 test('source, script, and test code files contain zero CJK characters (localized GUI strings live in JSON locale resources)', async () => {

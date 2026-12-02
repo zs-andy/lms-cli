@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { authorizationHTML, oauthCallbackHTML, resolveAcceptLanguageLocale, resolveUiLocale, type AuthUiLocale, type OAuthCallbackPageKind } from '../src/auth/ui.js';
+import { authorizationHTML, loopbackPageHTML, resolveAcceptLanguageLocale, resolveUiLocale, type AuthUiLocale, type LoopbackPageKind } from '../src/auth/ui.js';
 import { readSavedUiLocale, saveUiLocale } from '../src/auth/ui-prefs.js';
 import enLocale from '../src/auth/locales/en.json' with { type: 'json' };
 import zhHansLocale from '../src/auth/locales/zh-Hans.json' with { type: 'json' };
@@ -80,16 +80,16 @@ test('authorization page uses monochrome lms-cli brand, bilingual toggle, and a 
   assert.equal(resolveAcceptLanguageLocale('zh_CN;q=0.8, fr-FR;q=1.0'), 'zh-Hans');
   assert.equal(resolveAcceptLanguageLocale('zh-CN;q=0, en-US;q=0.5'), 'en');
   assert.equal(resolveAcceptLanguageLocale('fr-FR,de;q=0.8'), undefined);
-  const kinds: OAuthCallbackPageKind[] = ['methodNotAllowed', 'notFound', 'invalidState', 'deniedOrCancelled', 'missingCode', 'success'];
+  const kinds: LoopbackPageKind[] = ['methodNotAllowed', 'notFound', 'invalidState', 'deniedOrCancelled', 'missingCode', 'success'];
   for (const kind of kinds) {
-    const pageEn = oauthCallbackHTML('en', kind);
-    const pageZh = oauthCallbackHTML('zh-Hans', kind);
+    const pageEn = loopbackPageHTML('en', kind);
+    const pageZh = loopbackPageHTML('zh-Hans', kind);
     assert(pageEn.includes('<html lang="en">'));
     assert(pageZh.includes('<html lang="zh-Hans">'));
-    assert(pageEn.includes(`<title>${enLocale.oauthCallback.title}</title>`));
-    assert(pageZh.includes(`<title>${zhHansLocale.oauthCallback.title}</title>`));
-    const expectedEn = kind === 'success' ? enLocale.oauthCallback.successHeading : enLocale.oauthCallback[kind];
-    const expectedZh = kind === 'success' ? zhHansLocale.oauthCallback.successHeading : zhHansLocale.oauthCallback[kind];
+    assert(pageEn.includes(`<title>${enLocale.callbackPage.title}</title>`));
+    assert(pageZh.includes(`<title>${zhHansLocale.callbackPage.title}</title>`));
+    const expectedEn = kind === 'success' ? enLocale.callbackPage.successHeading : enLocale.callbackPage[kind];
+    const expectedZh = kind === 'success' ? zhHansLocale.callbackPage.successHeading : zhHansLocale.callbackPage[kind];
     assert(pageEn.includes(expectedEn));
     assert(pageZh.includes(expectedZh));
   }

@@ -5,7 +5,7 @@ import zhHansLocale from './locales/zh-Hans.json' with { type: 'json' };
 
 export type AuthUiLocale = 'en' | 'zh-Hans';
 export type AuthStatusKey = keyof typeof enLocale.status;
-export type OAuthCallbackPageKind =
+export type LoopbackPageKind =
   | 'methodNotAllowed'
   | 'notFound'
   | 'invalidState'
@@ -61,10 +61,10 @@ function escapeHtml(text: string): string {
     .replaceAll("'", '&#39;');
 }
 
-/** Static, CSP-safe localized HTML for the local loopback OAuth callback tab. */
-export function oauthCallbackHTML(locale: AuthUiLocale, kind: OAuthCallbackPageKind): string {
+/** Static, CSP-safe localized HTML for the local loopback callback tab. */
+export function loopbackPageHTML(locale: AuthUiLocale, kind: LoopbackPageKind): string {
   const tr = LOCALES[locale] ?? LOCALES.en;
-  const copy = tr.oauthCallback;
+  const copy = tr.callbackPage;
   const body = kind === 'success'
     ? `<h1>${escapeHtml(copy.successHeading)}</h1><p>${escapeHtml(copy.successBody)}</p>`
     : `<p>${escapeHtml(copy[kind])}</p>`;

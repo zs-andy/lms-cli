@@ -63,7 +63,7 @@
     "progressFilledManual": "Credentials filled. Click your school's Sign in button.",
     "restoreFailed": "Could not open saved sign-in. Click Start sign-in to retry."
   },
-  "oauthCallback": {
+  "callbackPage": {
     "title": "lms-cli Authorization",
     "methodNotAllowed": "Method not allowed.",
     "notFound": "Not found.",

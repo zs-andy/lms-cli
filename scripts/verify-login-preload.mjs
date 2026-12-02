@@ -16,7 +16,7 @@ app.whenReady().then(async () => {
       ? '<label>Verification<input name="otp" autocomplete="one-time-code"></label>'
       : `<label>Username<input name="username" autocomplete="username"></label><label>Password<input name="password" type="password" autocomplete="${variant === 'new-password' ? 'new-password' : 'current-password'}"></label>${variant === 'mfa' ? '<label>Verification<input name="otp" autocomplete="one-time-code"></label>' : ''}`;
     const submitControl = variant === 'zh-custom'
-      ? '<span id="zh-submit" role="button" tabindex="0" onclick="window.submits++">\u767b \u5f55</span>'
+      ? '<span id="zh-submit" role="button" tabindex="0" style="display:inline-block;padding:6px 12px;white-space:nowrap" onclick="window.submits++">\u767b \u5f55</span>'
       : variant === 'zh-input'
         ? '<input id="zh-input-submit" type="submit" value="\u767b\u5f55">'
         : '<button type="submit">Sign in</button>';
@@ -120,12 +120,14 @@ app.whenReady().then(async () => {
   for (const [mode, selector] of [['zh-custom', '#zh-submit'], ['zh-input', '#zh-input-submit']]) {
     variant = mode; attempt = new LoginAttempt({ version: 1, rememberPassword: true, autoLogin: false });
     await win.loadURL(credential.form.page);
+    await new Promise(resolve => setTimeout(resolve, 150));
     await win.webContents.executeJavaScript(`document.querySelector('[name=username]').value='synthetic-student';document.querySelector('[name=password]').value='synthetic-not-a-real-password';`);
     const btnRect = await win.webContents.executeJavaScript(`(()=>{const r=document.querySelector('${selector}').getBoundingClientRect();return {x:Math.floor(r.x+r.width/2),y:Math.floor(r.y+r.height/2)}})()`);
+    win.webContents.sendInputEvent({ type: 'mouseMove', ...btnRect });
     win.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...btnRect });
     win.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...btnRect });
-    for (let i = 0; i < 20 && !attempt.candidate; i++) await new Promise(resolve => setTimeout(resolve, 25));
-    assert.deepEqual(attempt.candidate, credential, `${mode} trusted click must capture credential`);
+    for (let i = 0; i < 40 && !attempt.candidate; i++) await new Promise(resolve => setTimeout(resolve, 25));
+    assert.deepEqual(attempt.candidate, credential, `${mode} trusted click must capture credential (rect=${JSON.stringify(btnRect)}, submits=${(await state()).submits})`);
     await load(mode, true);
     for (let i = 0; i < 140 && !(await state()).submits; i++) await new Promise(resolve => setTimeout(resolve, 25));
     assert.equal((await state()).submits, 1, `${mode} auto-login must click localized submit button`);

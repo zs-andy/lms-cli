@@ -109,8 +109,8 @@ test('loopback callback localizes HTML via LMS_LOCALE, saved ui-prefs, and brows
   const htmlZh = await resZh.text();
   assert.equal(await cbZhHeader.waitForCode, 'ok1');
   assert(htmlZh.includes('<html lang="zh-Hans">'));
-  assert(htmlZh.includes(zhHansLocale.oauthCallback.successHeading));
-  assert(htmlZh.includes(zhHansLocale.oauthCallback.successBody));
+  assert(htmlZh.includes(zhHansLocale.callbackPage.successHeading));
+  assert(htmlZh.includes(zhHansLocale.callbackPage.successBody));
 
   const cbEnHeader = await startLoopbackCallback({ expectedState: 'st-en', timeoutMs: 5000 });
   const resEn = await fetch(`${cbEnHeader.redirectUri}?code=ok2&state=st-en`, {
@@ -119,7 +119,7 @@ test('loopback callback localizes HTML via LMS_LOCALE, saved ui-prefs, and brows
   const htmlEn = await resEn.text();
   assert.equal(await cbEnHeader.waitForCode, 'ok2');
   assert(htmlEn.includes('<html lang="en">'));
-  assert(htmlEn.includes(enLocale.oauthCallback.successHeading));
+  assert(htmlEn.includes(enLocale.callbackPage.successHeading));
 
   // 2. Saved $LMS_HOME/ui-prefs.json overrides browser Accept-Language
   await saveUiLocale('zh-Hans');
@@ -131,7 +131,7 @@ test('loopback callback localizes HTML via LMS_LOCALE, saved ui-prefs, and brows
   const htmlSaved = await resSaved.text();
   await savedRejected;
   assert(htmlSaved.includes('<html lang="zh-Hans">'));
-  assert(htmlSaved.includes(zhHansLocale.oauthCallback.deniedOrCancelled));
+  assert(htmlSaved.includes(zhHansLocale.callbackPage.deniedOrCancelled));
 
   // 3. LMS_LOCALE overrides saved ui-prefs and handles POSIX underscore format (zh_CN.UTF-8)
   process.env.LMS_LOCALE = 'en';
@@ -142,7 +142,7 @@ test('loopback callback localizes HTML via LMS_LOCALE, saved ui-prefs, and brows
   const htmlEnvEn = await resEnvEn.text();
   assert.equal(await cbEnvEn.waitForCode, 'ok3');
   assert(htmlEnvEn.includes('<html lang="en">'));
-  assert(htmlEnvEn.includes(enLocale.oauthCallback.successHeading));
+  assert(htmlEnvEn.includes(enLocale.callbackPage.successHeading));
 
   process.env.LMS_LOCALE = 'zh_CN.UTF-8';
   const cbEnvPosix = await startLoopbackCallback({ expectedState: 'st-env-zh', timeoutMs: 5000 });
@@ -152,7 +152,7 @@ test('loopback callback localizes HTML via LMS_LOCALE, saved ui-prefs, and brows
   const htmlEnvPosix = await resEnvPosix.text();
   assert.equal(await cbEnvPosix.waitForCode, 'ok4');
   assert(htmlEnvPosix.includes('<html lang="zh-Hans">'));
-  assert(htmlEnvPosix.includes(zhHansLocale.oauthCallback.successHeading));
+  assert(htmlEnvPosix.includes(zhHansLocale.callbackPage.successHeading));
 });
 
 test('runOAuthPkceLogin completes full PKCE loopback flow, exchanges token, and respects write-scope gating', async () => {

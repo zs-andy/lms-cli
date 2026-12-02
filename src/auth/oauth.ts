@@ -6,7 +6,7 @@ import { effectiveWriteMode, type Platform, type Profile } from '../config.js';
 import { LmsError } from '../errors.js';
 import { getPlatform, platformAuthModes } from '../platforms/registry.js';
 import { vault, type Secret, type Vault } from '../vault.js';
-import { oauthCallbackHTML, resolveAcceptLanguageLocale, resolveUiLocale, type AuthUiLocale } from './ui.js';
+import { loopbackPageHTML, resolveAcceptLanguageLocale, resolveUiLocale, type AuthUiLocale } from './ui.js';
 import { readSavedUiLocale } from './ui-prefs.js';
 import { validateInWorker } from './validate.js';
 
@@ -314,38 +314,38 @@ export async function startLoopbackCallback(options: {
     const locale = requestLocale(req);
     if (req.method !== 'GET' || !req.url) {
       res.writeHead(405, STATIC_HTML_HEADERS);
-      res.end(oauthCallbackHTML(locale, 'methodNotAllowed'));
+      res.end(loopbackPageHTML(locale, 'methodNotAllowed'));
       return;
     }
     const parsed = new URL(req.url, 'http://127.0.0.1');
     if (parsed.pathname !== callbackPath) {
       res.writeHead(404, STATIC_HTML_HEADERS);
-      res.end(oauthCallbackHTML(locale, 'notFound'));
+      res.end(loopbackPageHTML(locale, 'notFound'));
       return;
     }
     const state = parsed.searchParams.get('state') ?? '';
     if (!state || !safeEqual(state, options.expectedState)) {
       res.writeHead(400, STATIC_HTML_HEADERS);
-      res.end(oauthCallbackHTML(locale, 'invalidState'));
+      res.end(loopbackPageHTML(locale, 'invalidState'));
       finish(new LmsError('OAUTH_STATE_MISMATCH', 'OAuth callback state did not match the initiated login attempt.'));
       return;
     }
     const oauthError = parsed.searchParams.get('error');
     if (oauthError) {
       res.writeHead(400, STATIC_HTML_HEADERS);
-      res.end(oauthCallbackHTML(locale, 'deniedOrCancelled'));
+      res.end(loopbackPageHTML(locale, 'deniedOrCancelled'));
       finish(new LmsError('AUTH_CANCELLED', 'OAuth authorization was denied or cancelled by the user or institution.'));
       return;
     }
     const code = parsed.searchParams.get('code')?.trim() ?? '';
     if (!code || code.length > 4096) {
       res.writeHead(400, STATIC_HTML_HEADERS);
-      res.end(oauthCallbackHTML(locale, 'missingCode'));
+      res.end(loopbackPageHTML(locale, 'missingCode'));
       finish(new LmsError('AUTH_FAILED', 'OAuth callback did not include a valid authorization code.'));
       return;
     }
     res.writeHead(200, STATIC_HTML_HEADERS);
-    res.end(oauthCallbackHTML(locale, 'success'));
+    res.end(loopbackPageHTML(locale, 'success'));
     finish(null, code);
   });
 

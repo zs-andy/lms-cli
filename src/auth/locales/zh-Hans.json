@@ -63,7 +63,7 @@
     "progressFilledManual": "已填入账号密码，请点击学校的登录按钮",
     "restoreFailed": "未能打开已保存的登录，请点击开始登录重试。"
   },
-  "oauthCallback": {
+  "callbackPage": {
     "title": "lms-cli 授权",
     "methodNotAllowed": "不支持此请求方式。",
     "notFound": "未找到请求的页面。",

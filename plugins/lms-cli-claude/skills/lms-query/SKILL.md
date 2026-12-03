@@ -1,6 +1,6 @@
 ---
 name: lms-query
-description: Query Canvas, Blackboard, and Moodle through lms-cli, with opt-in audited file uploads, drafts, submissions, and discussion replies. Use for finding and connecting any school (by name or pasted URL), courses, announcements, homework, schedules, grades/feedback, messages, original file downloads, connection checks, source-backed local tasks, and ICS export. 查询 Canvas / Blackboard / Moodle 课程、通知、作业、日程、评分反馈、课程原文件下载，搜索或粘贴网址连接任意学校，管理本地待办与日历导出，并在本地显式授权后执行带预演与确认的上传/提交/回复。
+description: Query Canvas, Blackboard, and Moodle through lms-cli, with opt-in audited file uploads, drafts, submissions, and discussion replies. Use for finding and connecting any school (by name or pasted URL), courses, announcements, homework, schedules, grades/feedback, messages, original file downloads, connection checks, source-backed local tasks, and ICS export.
 ---
 
 # lms-cli (Claude Code)

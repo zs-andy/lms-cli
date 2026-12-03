@@ -51,6 +51,11 @@ test('authCommand passes --background and macOS -g -j flags only in background m
   assert.equal(bgElectron.command, '/usr/bin/fake-electron');
   assert.ok(bgElectron.args.includes('--background'));
   assert.ok(bgElectron.args.includes('--from-cli'));
+
+  assert.throws(
+    () => authCommand(profile, 'canvas', { env: {}, platformOs: 'linux', hasFile: () => false, electronPath: () => null }),
+    (err: { code?: string; hint?: string }) => err.code === 'AUTH_APP_MISSING' && !/PolyU/i.test(err.hint ?? ''),
+  );
 });
 
 test('startLogin forwards windowsHide, background metadata, and non-contradictory notes', async () => {

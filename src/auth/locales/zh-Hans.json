@@ -62,5 +62,15 @@
     "progressFilledAuto": "已填入账号密码，2 秒后自动登录；可取消",
     "progressFilledManual": "已填入账号密码，请点击学校的登录按钮",
     "restoreFailed": "未能打开已保存的登录，请点击开始登录重试。"
+  },
+  "callbackPage": {
+    "title": "lms-cli 授权",
+    "methodNotAllowed": "不支持此请求方式。",
+    "notFound": "未找到请求的页面。",
+    "invalidState": "授权状态校验失败，你可以关闭此标签页。",
+    "deniedOrCancelled": "授权已被拒绝或取消，你可以关闭此标签页。",
+    "missingCode": "缺少授权码，你可以关闭此标签页。",
+    "successHeading": "lms-cli 已收到授权",
+    "successBody": "你可以关闭此标签页并返回终端。"
   }
 }

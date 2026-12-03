@@ -15,7 +15,12 @@ app.whenReady().then(async () => {
     const fields = variant === 'otp'
       ? '<label>Verification<input name="otp" autocomplete="one-time-code"></label>'
       : `<label>Username<input name="username" autocomplete="username"></label><label>Password<input name="password" type="password" autocomplete="${variant === 'new-password' ? 'new-password' : 'current-password'}"></label>${variant === 'mfa' ? '<label>Verification<input name="otp" autocomplete="one-time-code"></label>' : ''}`;
-    return new Response(`<!doctype html><html><body><form method="post" action="${action}">${fields}<button type="submit">Sign in</button></form><script>window.submits=0;document.querySelector('form').addEventListener('submit',event=>{event.preventDefault();window.submits++});</script></body></html>`, { headers: { 'content-type': 'text/html' } });
+    const submitControl = variant === 'zh-custom'
+      ? '<span id="zh-submit" role="button" tabindex="0" style="display:inline-block;padding:6px 12px;white-space:nowrap" onclick="window.submits++">\u767b \u5f55</span>'
+      : variant === 'zh-input'
+        ? '<input id="zh-input-submit" type="submit" value="\u767b\u5f55">'
+        : '<button type="submit">Sign in</button>';
+    return new Response(`<!doctype html><html><body><form method="post" action="${action}">${fields}${submitControl}</form><script>window.submits=0;document.querySelector('form').addEventListener('submit',event=>{event.preventDefault();window.submits++});</script></body></html>`, { headers: { 'content-type': 'text/html; charset=utf-8' } });
   });
   const totp = TotpRecordSchema.parse({ version: 1, ...parseTotpSecret('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ') });
   let attempt = new LoginAttempt(null);
@@ -111,6 +116,22 @@ app.whenReady().then(async () => {
   attempt.candidate = undefined;
   await win.webContents.executeJavaScript(`document.querySelector('form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))`);
   await new Promise(resolve => setTimeout(resolve, 100)); assert.equal(attempt.candidate, undefined);
+  // Localized non-English SSO buttons (custom role=button with space and <input type=submit value=...>) support both trusted click capture and automatic submission.
+  for (const [mode, selector] of [['zh-custom', '#zh-submit'], ['zh-input', '#zh-input-submit']]) {
+    variant = mode; attempt = new LoginAttempt({ version: 1, rememberPassword: true, autoLogin: false });
+    await win.loadURL(credential.form.page);
+    await new Promise(resolve => setTimeout(resolve, 150));
+    await win.webContents.executeJavaScript(`document.querySelector('[name=username]').value='synthetic-student';document.querySelector('[name=password]').value='synthetic-not-a-real-password';`);
+    const btnRect = await win.webContents.executeJavaScript(`(()=>{const r=document.querySelector('${selector}').getBoundingClientRect();return {x:Math.floor(r.x+r.width/2),y:Math.floor(r.y+r.height/2)}})()`);
+    win.webContents.sendInputEvent({ type: 'mouseMove', ...btnRect });
+    win.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...btnRect });
+    win.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...btnRect });
+    for (let i = 0; i < 40 && !attempt.candidate; i++) await new Promise(resolve => setTimeout(resolve, 25));
+    assert.deepEqual(attempt.candidate, credential, `${mode} trusted click must capture credential (rect=${JSON.stringify(btnRect)}, submits=${(await state()).submits})`);
+    await load(mode, true);
+    for (let i = 0; i < 140 && !(await state()).submits; i++) await new Promise(resolve => setTimeout(resolve, 25));
+    assert.equal((await state()).submits, 1, `${mode} auto-login must click localized submit button`);
+  }
   await isolated.clearStorageData(); win.destroy();
   console.log('Electron login preload passed: fill-only, one-shot auto-login, pending fill/submit cancellation, capture, origin/form guards, MFA exclusions, sandbox isolation (synthetic data only).');
   app.quit();

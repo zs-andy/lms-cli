@@ -1,11 +1,13 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { createServer, type Server } from 'node:http';
+import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { spawn } from 'node:child_process';
 import { z } from 'zod';
 import { effectiveWriteMode, type Platform, type Profile } from '../config.js';
 import { LmsError } from '../errors.js';
 import { getPlatform, platformAuthModes } from '../platforms/registry.js';
 import { vault, type Secret, type Vault } from '../vault.js';
+import { loopbackPageHTML, resolveAcceptLanguageLocale, resolveUiLocale, type AuthUiLocale } from './ui.js';
+import { readSavedUiLocale } from './ui-prefs.js';
 import { validateInWorker } from './validate.js';
 
 const MAX_TOKEN_RESPONSE_BYTES = 64 * 1024;
@@ -267,9 +269,27 @@ export async function startLoopbackCallback(options: {
   callbackPath?: string;
   expectedState: string;
   timeoutMs?: number;
+  locale?: string;
 }): Promise<LoopbackCallbackServer> {
   const callbackPath = options.callbackPath ?? '/oauth/callback';
   const timeoutMs = options.timeoutMs ?? DEFAULT_OAUTH_TIMEOUT_MS;
+  const explicitLocale = options.locale?.trim() || process.env.LMS_LOCALE?.trim();
+  const savedLocale = explicitLocale ? undefined : await readSavedUiLocale();
+  const fallbackLocale = resolveUiLocale(
+    explicitLocale
+    || savedLocale
+    || process.env.LC_ALL
+    || process.env.LC_MESSAGES
+    || process.env.LANG
+    || Intl.DateTimeFormat().resolvedOptions().locale,
+  );
+  const requestLocale = (req: IncomingMessage): AuthUiLocale => {
+    if (explicitLocale) return resolveUiLocale(explicitLocale);
+    if (savedLocale) return savedLocale;
+    const rawAccept = req.headers['accept-language'];
+    const acceptHeader = Array.isArray(rawAccept) ? rawAccept.join(',') : rawAccept;
+    return resolveAcceptLanguageLocale(acceptHeader) ?? fallbackLocale;
+  };
 
   let resolveCode!: (code: string) => void;
   let rejectCode!: (error: Error) => void;
@@ -291,40 +311,41 @@ export async function startLoopbackCallback(options: {
   });
 
   server = createServer((req, res) => {
+    const locale = requestLocale(req);
     if (req.method !== 'GET' || !req.url) {
       res.writeHead(405, STATIC_HTML_HEADERS);
-      res.end('<!doctype html><html><body>Method not allowed.</body></html>');
+      res.end(loopbackPageHTML(locale, 'methodNotAllowed'));
       return;
     }
     const parsed = new URL(req.url, 'http://127.0.0.1');
     if (parsed.pathname !== callbackPath) {
       res.writeHead(404, STATIC_HTML_HEADERS);
-      res.end('<!doctype html><html><body>Not found.</body></html>');
+      res.end(loopbackPageHTML(locale, 'notFound'));
       return;
     }
     const state = parsed.searchParams.get('state') ?? '';
     if (!state || !safeEqual(state, options.expectedState)) {
       res.writeHead(400, STATIC_HTML_HEADERS);
-      res.end('<!doctype html><html><body>Invalid authorization state. You may close this tab.</body></html>');
+      res.end(loopbackPageHTML(locale, 'invalidState'));
       finish(new LmsError('OAUTH_STATE_MISMATCH', 'OAuth callback state did not match the initiated login attempt.'));
       return;
     }
     const oauthError = parsed.searchParams.get('error');
     if (oauthError) {
       res.writeHead(400, STATIC_HTML_HEADERS);
-      res.end('<!doctype html><html><body>Authorization was denied or cancelled. You may close this tab.</body></html>');
+      res.end(loopbackPageHTML(locale, 'deniedOrCancelled'));
       finish(new LmsError('AUTH_CANCELLED', 'OAuth authorization was denied or cancelled by the user or institution.'));
       return;
     }
     const code = parsed.searchParams.get('code')?.trim() ?? '';
     if (!code || code.length > 4096) {
       res.writeHead(400, STATIC_HTML_HEADERS);
-      res.end('<!doctype html><html><body>Missing authorization code. You may close this tab.</body></html>');
+      res.end(loopbackPageHTML(locale, 'missingCode'));
       finish(new LmsError('AUTH_FAILED', 'OAuth callback did not include a valid authorization code.'));
       return;
     }
     res.writeHead(200, STATIC_HTML_HEADERS);
-    res.end('<!doctype html><html><body><h1>lms-cli authorization received</h1><p>You may close this tab and return to your terminal.</p></body></html>');
+    res.end(loopbackPageHTML(locale, 'success'));
     finish(null, code);
   });
 

@@ -119,6 +119,32 @@ test('detectSchoolUrl safely probes ambiguous custom domains without sending cre
     },
   });
   assert.equal(spoofed.platform, null);
+
+  // Localized login boilerplate titles are stripped cleanly, and standalone login titles fall back to hostname
+  const zhTitle = await detectSchoolUrl('https://elearn.example-uni.edu.cn/', {
+    fetcher: async input => {
+      if (String(input) === 'https://elearn.example-uni.edu.cn/') {
+        return new Response('<html><head><title>\u767b\u5f55 \uff1a Example CN University</title></head><body><input name="logintoken"></body></html>', {
+          headers: { 'content-type': 'text/html', 'set-cookie': 'MoodleSession=abc; Secure; Path=/' },
+        });
+      }
+      return new Response('', { status: 404 });
+    },
+  });
+  assert.equal(zhTitle.platform, 'moodle');
+  assert.equal(zhTitle.suggestedLabel, 'Example CN University');
+
+  const zhOnlyBoilerplate = await detectSchoolUrl('https://sso-lms.example-uni.edu.cn/', {
+    fetcher: async input => {
+      if (String(input) === 'https://sso-lms.example-uni.edu.cn/') {
+        return new Response('<html><head><title>\u7edf\u4e00\u8eab\u4efd\u8ba4\u8bc1</title></head><body><input name="logintoken"></body></html>', {
+          headers: { 'content-type': 'text/html', 'set-cookie': 'MoodleSession=abc; Secure; Path=/' },
+        });
+      }
+      return new Response('', { status: 404 });
+    },
+  });
+  assert.equal(zhOnlyBoilerplate.suggestedLabel, 'sso-lms.example-uni.edu.cn');
 });
 
 test('detectInstalledClients inspects local client presence cleanly without side effects', () => {

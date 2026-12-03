@@ -5,14 +5,70 @@ import zhHansLocale from './locales/zh-Hans.json' with { type: 'json' };
 
 export type AuthUiLocale = 'en' | 'zh-Hans';
 export type AuthStatusKey = keyof typeof enLocale.status;
+export type LoopbackPageKind =
+  | 'methodNotAllowed'
+  | 'notFound'
+  | 'invalidState'
+  | 'deniedOrCancelled'
+  | 'missingCode'
+  | 'success';
 
 const LOCALES = {
   en: enLocale,
   'zh-Hans': zhHansLocale,
 } as const;
 
+const ZH_LOCALE_PREFIX = /^zh(?=$|[-_.@])/i;
+const EN_LOCALE_PREFIX = /^en(?=$|[-_.@])/i;
+
 export function resolveUiLocale(raw?: string): AuthUiLocale {
-  return raw && /^zh\b/i.test(raw.trim()) ? 'zh-Hans' : 'en';
+  return raw && ZH_LOCALE_PREFIX.test(raw.trim()) ? 'zh-Hans' : 'en';
+}
+
+export function resolveAcceptLanguageLocale(header?: string): AuthUiLocale | undefined {
+  if (!header || header.length > 1024) return undefined;
+  const candidates: Array<{ locale: AuthUiLocale; q: number; index: number }> = [];
+  const parts = header.split(',');
+  for (let index = 0; index < parts.length; index++) {
+    const part = parts[index]!.trim();
+    if (!part) continue;
+    const [rawTag, ...params] = part.split(';');
+    const tag = rawTag?.trim() ?? '';
+    let q = 1;
+    let validQ = true;
+    for (const param of params) {
+      const trimmedParam = param.trim();
+      if (!/^q\s*=/i.test(trimmedParam)) continue;
+      const match = /^q\s*=\s*(1(?:\.0{1,3})?|0(?:\.\d{1,3})?)$/i.exec(trimmedParam);
+      if (match) { q = Number(match[1]); } else { validQ = false; }
+      break;
+    }
+    if (!validQ || q <= 0) continue;
+    if (ZH_LOCALE_PREFIX.test(tag)) candidates.push({ locale: 'zh-Hans', q, index });
+    else if (EN_LOCALE_PREFIX.test(tag)) candidates.push({ locale: 'en', q, index });
+  }
+  if (!candidates.length) return undefined;
+  candidates.sort((a, b) => (b.q - a.q) || (a.index - b.index));
+  return candidates[0]!.locale;
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+/** Static, CSP-safe localized HTML for the local loopback callback tab. */
+export function loopbackPageHTML(locale: AuthUiLocale, kind: LoopbackPageKind): string {
+  const tr = LOCALES[locale] ?? LOCALES.en;
+  const copy = tr.callbackPage;
+  const body = kind === 'success'
+    ? `<h1>${escapeHtml(copy.successHeading)}</h1><p>${escapeHtml(copy.successBody)}</p>`
+    : `<p>${escapeHtml(copy[kind])}</p>`;
+  return `<!doctype html><html lang="${escapeHtml(tr.htmlLang)}"><head><meta charset="utf-8"><title>${escapeHtml(copy.title)}</title></head><body>${body}</body></html>`;
 }
 
 export function statusFallbackMessage(key: AuthStatusKey): string {
@@ -45,7 +101,7 @@ const remember=$('remember'),auto=$('auto'),passwordStatus=$('password-status');
 const cancel=$('cancel-login'),langToggle=$('lang-toggle'),heading=$('heading'),selection=$('selection');
 const definitions=${definitions};
 const locales=${locales};
-const pickLocale=raw=>raw&&/^zh\\b/i.test(String(raw).trim())?'zh-Hans':'en';
+const pickLocale=raw=>raw&&/^zh(?=$|[-_.@])/i.test(String(raw).trim())?'zh-Hans':'en';
 let lang=${JSON.stringify(defaultLocale)},langPinned=false;
 let latest={profiles:[],busy:false},saving=false,cancelling=false;
 function t(){return locales[lang]||locales.en;}
@@ -71,6 +127,7 @@ function applyStaticLocale(){
 function option(value,label){const node=document.createElement('option');node.value=value;node.textContent=label;return node;}
 function resolveStatus(s,hasProfile){
   const tr=t();
+  if(s.messageKey==='configReadError')return tr.status.configReadError;
   if(!hasProfile)return tr.status.noProfile;
   if(s.messageKey&&tr.status[s.messageKey])return tr.status[s.messageKey];
   return s.message||tr.status.signInPrompt;
@@ -121,7 +178,7 @@ async function saveOptions(){
 remember.onchange=()=>{if(!remember.checked)auto.checked=false;return saveOptions();};
 auto.onchange=()=>{if(auto.checked)remember.checked=true;return saveOptions();};
 cancel.onclick=async()=>{cancelling=true;render({...latest,message:t().status.cancelling,messageKey:'cancelling'});try{latest=await window.lms.cancelLogin();}catch{latest={...latest,message:t().status.cancelFallback,messageKey:'cancelFallback'};}finally{cancelling=false;render(latest);}};
-window.lms.onState(render);window.lms.state().then(render).catch(()=>{status.textContent=t().status.configReadError;setup.hidden=false;});
+window.lms.onState(render);window.lms.state().then(render).catch(()=>{latest={...latest,message:t().status.configReadError,messageKey:'configReadError'};status.textContent=t().status.configReadError;setup.hidden=false;});
 login.onclick=async()=>{try{render({...latest,busy:true,message:t().status.opening,messageKey:'opening'});await window.lms.login(school.value,platform.value);}catch{render({...latest,busy:false,message:t().status.startFailed,messageKey:'startFailed'});}};
 </script></body></html>`;
 }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { authorizationHTML, resolveUiLocale, type AuthUiLocale } from '../src/auth/ui.js';
+import { authorizationHTML, loopbackPageHTML, resolveAcceptLanguageLocale, resolveUiLocale, type AuthUiLocale, type LoopbackPageKind } from '../src/auth/ui.js';
 import { readSavedUiLocale, saveUiLocale } from '../src/auth/ui-prefs.js';
 import enLocale from '../src/auth/locales/en.json' with { type: 'json' };
 import zhHansLocale from '../src/auth/locales/zh-Hans.json' with { type: 'json' };
@@ -64,8 +64,35 @@ test('authorization page uses monochrome lms-cli brand, bilingual toggle, and a 
   assert.match(htmlEn, /window\.lms\.login\(school\.value,platform\.value\)/);
   assert.notEqual(htmlEn, authorizationHTML('en'), 'Each page must receive a fresh script nonce');
   assert.equal(resolveUiLocale('zh-CN'), 'zh-Hans');
+  assert.equal(resolveUiLocale('zh_CN'), 'zh-Hans');
+  assert.equal(resolveUiLocale('zh_CN.UTF-8'), 'zh-Hans');
+  assert.equal(resolveUiLocale('zh_Hans_CN'), 'zh-Hans');
+  assert.equal(resolveUiLocale('zh_HK.UTF-8'), 'zh-Hans');
+  assert.equal(resolveUiLocale('zh-CN@euro'), 'zh-Hans');
+  assert.equal(resolveUiLocale('zh'), 'zh-Hans');
   assert.equal(resolveUiLocale('en-US'), 'en');
+  assert.equal(resolveUiLocale('en_US.UTF-8'), 'en');
+  assert.equal(resolveUiLocale('zhu'), 'en');
   assert.equal(resolveUiLocale(undefined), 'en');
+  assert.equal(resolveAcceptLanguageLocale('zh-CN,zh;q=0.9,en;q=0.8'), 'zh-Hans');
+  assert.equal(resolveAcceptLanguageLocale('en-US,en;q=0.9,zh-CN;q=0.8'), 'en');
+  assert.equal(resolveAcceptLanguageLocale('en-US;q=0.5, zh-CN;q=0.9'), 'zh-Hans');
+  assert.equal(resolveAcceptLanguageLocale('zh_CN;q=0.8, fr-FR;q=1.0'), 'zh-Hans');
+  assert.equal(resolveAcceptLanguageLocale('zh-CN;q=0, en-US;q=0.5'), 'en');
+  assert.equal(resolveAcceptLanguageLocale('fr-FR,de;q=0.8'), undefined);
+  const kinds: LoopbackPageKind[] = ['methodNotAllowed', 'notFound', 'invalidState', 'deniedOrCancelled', 'missingCode', 'success'];
+  for (const kind of kinds) {
+    const pageEn = loopbackPageHTML('en', kind);
+    const pageZh = loopbackPageHTML('zh-Hans', kind);
+    assert(pageEn.includes('<html lang="en">'));
+    assert(pageZh.includes('<html lang="zh-Hans">'));
+    assert(pageEn.includes(`<title>${enLocale.callbackPage.title}</title>`));
+    assert(pageZh.includes(`<title>${zhHansLocale.callbackPage.title}</title>`));
+    const expectedEn = kind === 'success' ? enLocale.callbackPage.successHeading : enLocale.callbackPage[kind];
+    const expectedZh = kind === 'success' ? zhHansLocale.callbackPage.successHeading : zhHansLocale.callbackPage[kind];
+    assert(pageEn.includes(expectedEn));
+    assert(pageZh.includes(expectedZh));
+  }
   // Enforce 100% key parity between en.json and zh-Hans.json so neither language ever lags behind
   const flattenKeys = (obj: Record<string, unknown>, prefix = ''): string[] =>
     Object.entries(obj).flatMap(([k, v]) => typeof v === 'object' && v !== null ? flattenKeys(v as Record<string, unknown>, prefix ? `${prefix}.${k}` : k) : [prefix ? `${prefix}.${k}` : k]).sort();
@@ -232,11 +259,16 @@ test('GUI auto-detects OS locale and supports live bilingual switching between E
   assert.equal(el.status!.textContent, enLocale.status.success);
   assert.deepEqual(localeCalls, ['zh-Hans', 'en']);
 
-  // Auto-detects zh-CN locale on initial boot
+  // Auto-detects zh-CN and POSIX zh_CN.UTF-8 locales on initial boot
   const zhBoot = await page({ profiles: [dual], active: dual.id, locale: 'zh-CN', messageKey: 'ready' });
   assert.equal(zhBoot.documentElement.lang, 'zh-Hans');
   assert.equal(zhBoot.elements.login!.textContent, zhHansLocale.startLogin);
   assert.equal(zhBoot.elements.status!.textContent, zhHansLocale.status.ready);
+
+  const posixZhBoot = await page({ profiles: [dual], active: dual.id, locale: 'zh_CN.UTF-8', messageKey: 'ready' });
+  assert.equal(posixZhBoot.documentElement.lang, 'zh-Hans');
+  assert.equal(posixZhBoot.elements.login!.textContent, zhHansLocale.startLogin);
+  assert.equal(posixZhBoot.elements.status!.textContent, zhHansLocale.status.ready);
 });
 
 test('saveUiLocale and readSavedUiLocale persist user locale preference cleanly and tolerate corrupt files', async t => {

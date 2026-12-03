@@ -33,5 +33,9 @@ test('Claude Code plugin does not alter the Codex plugin surface', async () => {
   const codexMcp = await json('plugins/lms-cli/.mcp.json');
   assert.deepEqual(codexMcp, { mcpServers: { lms: { command: 'lms', args: ['mcp'] } } });
   const codexSkill = await read('plugins/lms-cli/skills/lms-query/SKILL.md');
+  const claudeSkill = await read('plugins/lms-cli-claude/skills/lms-query/SKILL.md');
   assert.match(codexSkill, /from inside Codex/);
+  const descriptionOf = (md: string) => md.match(/^description:\s*(.+)$/m)?.[1]?.trim();
+  assert.equal(descriptionOf(claudeSkill), descriptionOf(codexSkill));
+  assert.doesNotMatch(claudeSkill, /[\u3400-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]/);
 });

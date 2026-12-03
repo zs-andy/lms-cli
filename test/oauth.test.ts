@@ -15,6 +15,9 @@ import {
   startLoopbackCallback,
   tryRefreshStoredOAuth,
 } from '../src/auth/oauth.js';
+import { saveUiLocale } from '../src/auth/ui-prefs.js';
+import enLocale from '../src/auth/locales/en.json' with { type: 'json' };
+import zhHansLocale from '../src/auth/locales/zh-Hans.json' with { type: 'json' };
 import { Backend, type Connect } from '../src/backend.js';
 import { ProfileSchema } from '../src/config.js';
 import { LmsError } from '../src/errors.js';
@@ -84,6 +87,72 @@ test('loopback callback binds to 127.0.0.1, rejects bad paths/methods/state/erro
   assert.equal((await fetch(okCb.redirectUri, { method: 'POST' })).status, 405);
   await okCb.close();
   await cancelledRejected;
+});
+
+test('loopback callback localizes HTML via LMS_LOCALE, saved ui-prefs, and browser Accept-Language', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'lms-oauth-i18n-'));
+  const prevHome = process.env.LMS_HOME;
+  const prevLocale = process.env.LMS_LOCALE;
+  process.env.LMS_HOME = dir;
+  delete process.env.LMS_LOCALE;
+  t.after(async () => {
+    if (prevHome === undefined) delete process.env.LMS_HOME; else process.env.LMS_HOME = prevHome;
+    if (prevLocale === undefined) delete process.env.LMS_LOCALE; else process.env.LMS_LOCALE = prevLocale;
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  // 1. Browser Accept-Language drives zh-Hans vs en when no explicit override/saved preference exists
+  const cbZhHeader = await startLoopbackCallback({ expectedState: 'st-zh', timeoutMs: 5000 });
+  const resZh = await fetch(`${cbZhHeader.redirectUri}?code=ok1&state=st-zh`, {
+    headers: { 'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8' },
+  });
+  const htmlZh = await resZh.text();
+  assert.equal(await cbZhHeader.waitForCode, 'ok1');
+  assert(htmlZh.includes('<html lang="zh-Hans">'));
+  assert(htmlZh.includes(zhHansLocale.callbackPage.successHeading));
+  assert(htmlZh.includes(zhHansLocale.callbackPage.successBody));
+
+  const cbEnHeader = await startLoopbackCallback({ expectedState: 'st-en', timeoutMs: 5000 });
+  const resEn = await fetch(`${cbEnHeader.redirectUri}?code=ok2&state=st-en`, {
+    headers: { 'Accept-Language': 'en-US,en;q=0.9,zh-CN;q=0.8' },
+  });
+  const htmlEn = await resEn.text();
+  assert.equal(await cbEnHeader.waitForCode, 'ok2');
+  assert(htmlEn.includes('<html lang="en">'));
+  assert(htmlEn.includes(enLocale.callbackPage.successHeading));
+
+  // 2. Saved $LMS_HOME/ui-prefs.json overrides browser Accept-Language
+  await saveUiLocale('zh-Hans');
+  const cbSaved = await startLoopbackCallback({ expectedState: 'st-saved', timeoutMs: 5000 });
+  const savedRejected = assert.rejects(cbSaved.waitForCode, (e: LmsError) => e.code === 'AUTH_CANCELLED');
+  const resSaved = await fetch(`${cbSaved.redirectUri}?error=access_denied&state=st-saved`, {
+    headers: { 'Accept-Language': 'en-US,en;q=0.9' },
+  });
+  const htmlSaved = await resSaved.text();
+  await savedRejected;
+  assert(htmlSaved.includes('<html lang="zh-Hans">'));
+  assert(htmlSaved.includes(zhHansLocale.callbackPage.deniedOrCancelled));
+
+  // 3. LMS_LOCALE overrides saved ui-prefs and handles POSIX underscore format (zh_CN.UTF-8)
+  process.env.LMS_LOCALE = 'en';
+  const cbEnvEn = await startLoopbackCallback({ expectedState: 'st-env-en', timeoutMs: 5000 });
+  const resEnvEn = await fetch(`${cbEnvEn.redirectUri}?code=ok3&state=st-env-en`, {
+    headers: { 'Accept-Language': 'zh-CN' },
+  });
+  const htmlEnvEn = await resEnvEn.text();
+  assert.equal(await cbEnvEn.waitForCode, 'ok3');
+  assert(htmlEnvEn.includes('<html lang="en">'));
+  assert(htmlEnvEn.includes(enLocale.callbackPage.successHeading));
+
+  process.env.LMS_LOCALE = 'zh_CN.UTF-8';
+  const cbEnvPosix = await startLoopbackCallback({ expectedState: 'st-env-zh', timeoutMs: 5000 });
+  const resEnvPosix = await fetch(`${cbEnvPosix.redirectUri}?code=ok4&state=st-env-zh`, {
+    headers: { 'Accept-Language': 'en-US' },
+  });
+  const htmlEnvPosix = await resEnvPosix.text();
+  assert.equal(await cbEnvPosix.waitForCode, 'ok4');
+  assert(htmlEnvPosix.includes('<html lang="zh-Hans">'));
+  assert(htmlEnvPosix.includes(zhHansLocale.callbackPage.successHeading));
 });
 
 test('runOAuthPkceLogin completes full PKCE loopback flow, exchanges token, and respects write-scope gating', async () => {

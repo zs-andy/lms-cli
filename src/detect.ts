@@ -154,12 +154,15 @@ function sanitizeSiteTitle(rawTitle: string | undefined, fallbackHost: string): 
     .trim()
     .split(/\s+/)
     .join(' ');
-  const parts = normalized.split(/\s*[:|\-\u2013\u2014]\s*/).filter(Boolean);
-  const isBoilerplate = (s: string) => /^(?:log\s?in(?:\s+to(?:\s+the\s+site)?)?|sign\s?in|dashboard|home)$/i.test(s);
+  const parts = normalized.split(/\s*[:\uff1a|\-\u2013\u2014]\s*/).filter(Boolean);
+  // Strip common English and localized LMS login/home/dashboard boilerplate segments.
+  const isBoilerplate = (s: string) =>
+    /^(?:log\s?in(?:\s+to(?:\s+the\s+site)?)?|sign\s?in|dashboard|home|anmelden|connexion|iniciar sesi[\u00f3o]n)$/i.test(s)
+    || /^(?:\u767b\s?[\u5f55\u9646\u5165\u9304]|\u7528\u6237\u767b[\u5f55\u9646]|\u7cfb\u7edf\u767b[\u5f55\u9646]|\u7edf\u4e00\u8eab\u4efd\u8ba4\u8bc1|\u7d71\u4e00\u8eab\u4efd\u8a8d\u8b49|\u9996\u9875|\u9996\u9801|\u4e3b\u9875|\u4e3b\u9801|\u4eea\u8868\u76d8|\u5100\u8868\u677f|\u63a7\u5236\u9762\u677f|\u30ed\u30b0\u30a4\u30f3|\u30b5\u30a4\u30f3\u30a4\u30f3|\u30c0\u30c3\u30b7\u30e5\u30dc\u30fc\u30c9|\u30db\u30fc\u30e0|\ub85c\uadf8\uc778|\ub300\uc2dc\ubcf4\ub4dc|\ud648)$/.test(s);
   while (parts.length > 1 && isBoilerplate(parts[0]!)) parts.shift();
   while (parts.length > 1 && isBoilerplate(parts[parts.length - 1]!)) parts.pop();
   const cleaned = parts.join(' - ').trim();
-  if (!cleaned || cleaned.length > 80 || /^(?:log\s?in|sign\s?in|error|404|403|401|untitled)$/i.test(cleaned)) {
+  if (!cleaned || cleaned.length > 80 || isBoilerplate(cleaned) || /^(?:error|404|403|401|untitled)$/i.test(cleaned)) {
     return fallbackHost;
   }
   return cleaned;

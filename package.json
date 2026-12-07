@@ -82,7 +82,7 @@
     "@types/proper-lockfile": "4.1.4",
     "electron-builder": "26.18.0",
     "tsx": "4.23.15",
-    "typescript": "5.9.2"
+    "typescript": "7.0.2"
   },
   "overrides": {
     "minimatch@>=7 <11.0.10": "11.0.10",

@@ -78,10 +78,10 @@
   },
   "devDependencies": {
     "@electron/osx-sign": "2.7.2",
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "@types/proper-lockfile": "4.1.4",
     "electron-builder": "26.18.0",
-    "tsx": "4.23.15",
+    "tsx": "4.23.16",
     "typescript": "5.9.2"
   },
   "overrides": {
